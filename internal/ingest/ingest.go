@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -49,6 +51,43 @@ func (r *Rejection) Error() string { return r.Code + ": " + r.Message }
 
 func reject(code, msg string) error { return &Rejection{Code: code, Message: msg} }
 
+// Warning points out something wrong in an event that was accepted nonetheless.
+type Warning struct {
+	Index   int    `json:"index"`
+	Message string `json:"message"`
+}
+
+// maxWarnedFields bounds how much of a request a warning echoes back.
+const maxWarnedFields = 5
+
+// known are the JSON names of input.
+var known = func() map[string]bool {
+	m := map[string]bool{}
+	t := reflect.TypeFor[input]()
+	for i := range t.NumField() {
+		f := t.Field(i)
+		m[f.Tag.Get("json")] = true
+	}
+	return m
+}()
+
+// ignored warns about fields that will not be stored, most often misspellings.
+func ignored(fields map[string]any) string {
+	var names []string
+	for name := range fields {
+		// encoding/json matches field names regardless of case.
+		if !known[strings.ToLower(name)] {
+			names = append(names, strconv.Quote(name[:min(len(name), 40)]))
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	slices.Sort(names)
+	return "ignored unknown fields: " + strings.Join(names[:min(len(names), maxWarnedFields)], ", ") +
+		`; custom data belongs in "payload" or "context"`
+}
+
 // Request is what Authenticate learned about the caller.
 type Request struct {
 	Key                           domain.Key
@@ -82,6 +121,7 @@ type item struct {
 	in    input
 	def   domain.Definition
 	event domain.Event
+	warn  string
 }
 
 type stage func(*Request, *item) error
@@ -106,6 +146,7 @@ type Result struct {
 	Accepted int          `json:"accepted"`
 	EventIDs []string     `json:"event_ids"`
 	Rejected []*Rejection `json:"rejected"`
+	Warnings []Warning    `json:"warnings,omitempty"`
 }
 
 // Process runs every item through the stages and publishes the survivors.
@@ -131,6 +172,9 @@ next:
 			}
 		}
 		res.Accepted++
+		if it.warn != "" {
+			res.Warnings = append(res.Warnings, Warning{i, it.warn})
+		}
 		res.EventIDs = append(res.EventIDs, it.event.EventID.String())
 		if !seen[it.event.EventID] { // batch dedup
 			seen[it.event.EventID] = true
@@ -168,6 +212,9 @@ func (p *Pipeline) decode(_ *Request, it *item) error {
 	}
 	if hasNUL(v) {
 		return reject(SchemaInvalid, "strings must not contain U+0000")
+	}
+	if fields, ok := v.(map[string]any); ok {
+		it.warn = ignored(fields)
 	}
 	for _, f := range []string{it.in.ActorID, it.in.AnonymousID, it.in.DeviceID, it.in.SessionID,
 		it.in.TenantID, it.in.TraceID, it.in.CausationID, it.in.AppVersion} {

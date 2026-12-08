@@ -82,7 +82,7 @@ let report = await cairn.flush()
 
 Only `code` is required. Optional: `payload`, `context`, `event_id` (UUID), `occurred_at`, `sent_at`,
 `schema_version`, `actor_id`, `anonymous_id`, `device_id`, `session_id`, `tenant_id`, `trace_id`, `causation_id`,
-`app_version`. **Other fields are ignored.** If your `sent_at` differs from the server clock by more than
+`app_version`. **Other fields are ignored,** and listed under `warnings` in the response. If your `sent_at` differs from the server clock by more than
 5 minutes, `occurred_at` is shifted by the difference. Deprecated events are still accepted.
 
 ## Keep the catalog in a file

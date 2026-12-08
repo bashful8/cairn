@@ -21,7 +21,7 @@ Pipes and Filters inside (`Stage.Process(ctx, *Event) error`), Hexagonal at the 
 - Server infers: `event_id` (UUIDv7), `schema_version` (latest active), `occurred_at` (from UUIDv7 timestamp, else receive time corrected by `sent_at`), org/app/env (from key), IP (truncated)/UA/locale/origin (headers).
 - Optional: `actor_id, anonymous_id, device_id, session_id, tenant_id, trace_id, causation_id, app_version, context{}, payload{}`.
 - Limits: 500 events, 1 MB, 32 KB/event, `occurred_at` ∈ [−7d, +5min].
-- 202 only after JetStream PubAck; per-item rejections (`unknown_code, inactive_code, not_public, schema_invalid, version_unknown, time_out_of_window, too_large, trust_too_low`); 400/401/403/413/429/503.
+- 202 only after JetStream PubAck; per-item rejections (`unknown_code, inactive_code, not_public, schema_invalid, version_unknown, time_out_of_window, too_large, trust_too_low`); unknown envelope fields ignored with a per-item warning; 400/401/403/413/429/503.
 - Stages: Authenticate → Decode → ResolveCatalog → Infer → Validate → Enrich → Redact → Publish (`PublishAsync`; the accepted events of a request travel as one message, which concurrent requests of the same app may share, split at 512 KB; `Nats-Msg-Id` = hash of app and event ids; requests relying on it for retries are not shared).
 
 ## Reliability and dedup

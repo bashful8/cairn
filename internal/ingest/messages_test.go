@@ -45,3 +45,14 @@ func TestRetryUnstableMarksEventsOnlyTheBrokerCanRecognise(t *testing.T) {
 		t.Fatalf("unstable: %v, want %v", got, want)
 	}
 }
+
+// Verifies: R-ING-03 — a misspelled field is pointed out instead of vanishing.
+func TestUnknownFieldsAreWarnedAbout(t *testing.T) {
+	if got := ignored(map[string]any{"code": 1, "Actor_ID": 1, "payload": 1, "sent_at": 1}); got != "" {
+		t.Fatalf("known fields: %s", got)
+	}
+	got := ignored(map[string]any{"code": 1, "actorid": 1, "trust": 1})
+	if !strings.Contains(got, `"actorid", "trust"`) {
+		t.Fatalf("warning: %s", got)
+	}
+}
