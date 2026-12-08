@@ -142,7 +142,7 @@ stuck worker. `/status` (admin token) or `cairn status` does:
 | Field | Healthy |
 |---|---|
 | `backlog_batches`, `backlog_oldest_seconds` | near 0; an age that keeps growing means events are not being stored |
-| `dead_letters` | 0; each is logged as `dead-lettered`, with the reason in the `Cairn-Reason` header of the NATS stream `EVENTS_DLQ` |
+| `dead_letters` | 0; each is logged as `dead-lettered`, `cairn dlq list` shows why, `cairn dlq replay` retries them |
 | `unexported_rows` | 0 an hour after midnight UTC (counts complete days only) |
 | `oldest_unexported`, `last_export` | less than 2 days old |
 | `warning` | absent; set when the database cannot be read |
@@ -177,7 +177,7 @@ The credentials need list, get, put and delete, including object versions.
 - A query loads all not-yet-exported rows into memory (cap: 1,000,000).
 - SDK queues are in memory.
 - Consent handling is not implemented.
-- No command replays or clears dead letters.
+- Dead letters can be replayed but not discarded: they hold events that were acknowledged.
 - Rejected events are reported in the response only; they are not counted.
 - **Send events in batches where you can.** `scripts/slo.sh` runs the compose deployment on 4 CPUs at
   5,000 events/s (targets: p99 under 50 ms, queryable within 5 s, nothing lost):

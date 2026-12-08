@@ -12,12 +12,12 @@ import (
 
 // Command is the parsed command line.
 type Command struct {
-	Name     string        // "serve" | "migrate" | "version" | "export" | "restore" | "status" | "query" | "import" | "subject" | "mcp" | "bench" | "push" | "pull"
+	Name     string        // "serve" | "migrate" | "version" | "export" | "restore" | "status" | "query" | "import" | "subject" | "mcp" | "bench" | "push" | "pull" | "dlq"
 	Mode     string        // serve only: "api" | "worker" | "admin" | "all" (default "all")
 	Org      string        // query, import, subject, mcp, push, pull (default "default")
 	App      string        // import
 	Env      string        // import (default "prod")
-	Action   string        // subject: "export" | "purge"
+	Action   string        // subject: "export" | "purge"; dlq: "list" | "replay"
 	Arg      string        // query: SQL; import, push: file; subject: id; bench: event code
 	URL      string        // bench
 	Rate     int           // bench: events per second
@@ -63,6 +63,12 @@ func Parse(args []string) (Command, error) {
 		cmd.Action, rest = rest[0], rest[1:]
 		org()
 		positional = 1
+	case "dlq":
+		if len(rest) == 0 || (rest[0] != "list" && rest[0] != "replay") {
+			return Command{}, errors.New("dlq: want list or replay")
+		}
+		cmd.Action, rest = rest[0], rest[1:]
+		org()
 	case "bench":
 		fs.StringVar(&cmd.URL, "url", "http://localhost:8080", "")
 		fs.IntVar(&cmd.Rate, "rate", 1000, "")
@@ -108,6 +114,7 @@ Commands:
   query [--org=o] "SELECT … FROM all_events"
   import --app=a [--org=o --env=e] file.ndjson
   subject export|purge [--org=o] <id>     data subject requests (LGPD)
+  dlq list|replay [--org=o]               inspect dead letters; replay them once the cause is fixed
   mcp [--org=o]                           MCP server on stdio
   pull [--org=o]                          print the catalog as events.yaml
   push [--org=o] events.yaml              make the catalog match the file

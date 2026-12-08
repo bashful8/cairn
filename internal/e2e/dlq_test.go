@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"strings"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/leandrolor/cairn/internal/adapters/natsbus"
 	"github.com/leandrolor/cairn/internal/domain"
+	"github.com/leandrolor/cairn/internal/platform/app"
+	"github.com/leandrolor/cairn/internal/platform/cli"
 	"github.com/leandrolor/cairn/internal/platform/testenv"
 )
 
@@ -65,5 +68,39 @@ func TestSubjectRequestsCoverDeadLetters(t *testing.T) {
 	out.Reset()
 	if n, err := a.SubjectExport(ctx, "default", "u8", &out); err != nil || n != 1 {
 		t.Fatalf("neighbour: %d %v", n, err)
+	}
+}
+
+// Verifies: R-OPS-01, R-ING-01 — an operator can see why events were parked and get them stored.
+func TestDeadLettersAreListedAndReplayed(t *testing.T) {
+	w := newWorld(t, "single")
+	ctx := context.Background()
+	base, _ := w.start("all")
+	key := w.setup(base, "default")
+	// A constraint the data cannot meet stands in for any fault that parks events.
+	exec := func(sql string) {
+		if _, err := w.pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("ALTER TABLE events.events ADD CONSTRAINT broken CHECK (event_code = '')")
+	w.send(base, key, `{"code":"sales.order.placed","payload":{"total":1},"actor_id":"private-actor"}`)
+	run := func(action string) string {
+		var out bytes.Buffer
+		if err := app.Run(ctx, w.cfg, cli.Command{Name: "dlq", Action: action, Org: "default"}, &out, quiet); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	w.eventually("parked", func() bool { return run("list") != "" })
+	if got := run("list"); !strings.Contains(got, "sales.order.placed") || !strings.Contains(got, "broken") ||
+		strings.Contains(got, "private-actor") {
+		t.Fatalf("list: %s", got)
+	}
+	exec("ALTER TABLE events.events DROP CONSTRAINT broken")
+	run("replay")
+	w.eventually("stored", func() bool { return w.count("actor_id='private-actor'") == 1 })
+	if got := run("list"); got != "" {
+		t.Fatalf("left behind: %s", got)
 	}
 }

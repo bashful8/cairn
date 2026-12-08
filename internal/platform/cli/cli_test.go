@@ -47,7 +47,7 @@ func TestParseOperatorCommands(t *testing.T) {
 	if err != nil || got.App != "shop" || got.Env != "prod" || got.Org != "default" || got.Arg != "f.ndjson" {
 		t.Fatalf("%+v %v", got, err)
 	}
-	for _, in := range []string{"subject", "subject drop x", "query", "import f", "bench --rate=0 a.b.c", "export now"} {
+	for _, in := range []string{"subject", "subject drop x", "dlq", "dlq drop", "query", "import f", "bench --rate=0 a.b.c", "export now"} {
 		if _, err := Parse(strings.Fields(in)); err == nil {
 			t.Errorf("Parse(%q): want error", in)
 		}

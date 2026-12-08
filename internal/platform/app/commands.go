@@ -19,6 +19,7 @@ import (
 
 	"github.com/leandrolor/cairn/internal/adapters/natsbus"
 	"github.com/leandrolor/cairn/internal/catalog"
+	"github.com/leandrolor/cairn/internal/domain"
 	"github.com/leandrolor/cairn/internal/mcpserver"
 	"github.com/leandrolor/cairn/internal/platform/cli"
 	"github.com/leandrolor/cairn/internal/platform/config"
@@ -74,15 +75,11 @@ func Run(ctx context.Context, cfg config.Config, cmd cli.Command, stdout io.Writ
 		return nil
 	case "subject":
 		// Dead letters hold events too, so the broker must be reachable for a complete answer.
-		nc, err := nats.Connect(cfg.NATSURL, nats.Timeout(connectTimeout))
-		if err != nil {
-			return fmt.Errorf("nats: %w", err)
-		}
-		defer nc.Close()
-		js, err := jetstream.New(nc)
+		js, closeNATS, err := openJetStream(cfg)
 		if err != nil {
 			return err
 		}
+		defer closeNATS()
 		a.Dead = natsbus.DeadLetters{JS: js, Config: natsbus.Defaults(cfg.StreamMaxBytes)}
 		if cmd.Action == "export" {
 			_, err := a.SubjectExport(ctx, cmd.Org, cmd.Arg, stdout)
@@ -93,16 +90,34 @@ func Run(ctx context.Context, cfg config.Config, cmd cli.Command, stdout io.Writ
 			log.Info("subject purged", "events", n)
 		}
 		return err
-	case "status":
-		nc, err := nats.Connect(cfg.NATSURL, nats.Timeout(connectTimeout))
-		if err != nil {
-			return fmt.Errorf("nats: %w", err)
-		}
-		defer nc.Close()
-		js, err := jetstream.New(nc)
+	case "dlq":
+		js, closeNATS, err := openJetStream(cfg)
 		if err != nil {
 			return err
 		}
+		defer closeNATS()
+		dead := natsbus.DeadLetters{JS: js, Config: natsbus.Defaults(cfg.StreamMaxBytes)}
+		if cmd.Action == "replay" {
+			n, err := dead.Replay(ctx, cmd.Org)
+			log.Info("replayed", "messages", n)
+			return err
+		}
+		parked, err := dead.List(ctx, cmd.Org)
+		if err != nil {
+			return err
+		}
+		for _, p := range parked {
+			if err := out.Encode(describe(p)); err != nil {
+				return err
+			}
+		}
+		return nil
+	case "status":
+		js, closeNATS, err := openJetStream(cfg)
+		if err != nil {
+			return err
+		}
+		defer closeNATS()
 		s, err := status(ctx, pool, js, a.Store != nil)
 		if err != nil {
 			return err
@@ -139,6 +154,40 @@ func Run(ctx context.Context, cfg config.Config, cmd cli.Command, stdout io.Writ
 		return mcpserver.Run(ctx, &catalog.Store{Pool: pool}, a, org)
 	}
 	return fmt.Errorf("unhandled command %q", cmd.Name)
+}
+
+func openJetStream(cfg config.Config) (jetstream.JetStream, func(), error) {
+	nc, err := nats.Connect(cfg.NATSURL, nats.Timeout(connectTimeout))
+	if err != nil {
+		return nil, nil, fmt.Errorf("nats: %w", err)
+	}
+	js, err := jetstream.New(nc)
+	if err != nil {
+		nc.Close()
+		return nil, nil, err
+	}
+	return js, nc.Close, nil
+}
+
+// deadLetter is one line of `cairn dlq list`. Payloads and actors are left out: they may be personal data.
+type deadLetter struct {
+	Seq      uint64    `json:"seq"`
+	ParkedAt time.Time `json:"parked_at"`
+	Reason   string    `json:"reason"`
+	Events   []string  `json:"events"` // "<code> <event_id>"; empty when the message cannot be decoded
+}
+
+func describe(p natsbus.Parked) deadLetter {
+	d := deadLetter{Seq: p.Seq, ParkedAt: p.ParkedAt.UTC(), Reason: p.Reason, Events: []string{}}
+	var events []*domain.Event
+	if json.Unmarshal(p.Data, &events) == nil {
+		for _, e := range events {
+			if e != nil {
+				d.Events = append(d.Events, e.Code+" "+e.EventID.String())
+			}
+		}
+	}
+	return d
 }
 
 // BenchResult is what `cairn bench` measured.
