@@ -145,6 +145,7 @@ stuck worker. `/status` (admin token) or `cairn status` does:
 | `dead_letters` | 0; each is logged as `dead-lettered`, `cairn dlq list` shows why, `cairn dlq replay` retries them |
 | `unexported_rows` | 0 an hour after midnight UTC (counts complete days only) |
 | `oldest_unexported`, `last_export` | less than 2 days old |
+| `rejected_since_yesterday` | empty; counts refused events by app and reason, a few seconds behind |
 | `warning` | absent; set when the database cannot be read |
 
 `hot_rows_estimate` is Postgres's own estimate and lags behind inserts.
@@ -178,7 +179,6 @@ The credentials need list, get, put and delete, including object versions.
 - SDK queues are in memory.
 - Consent handling is not implemented.
 - Dead letters can be replayed but not discarded: they hold events that were acknowledged.
-- Rejected events are reported in the response only; they are not counted.
 - **Send events in batches where you can.** `scripts/slo.sh` runs the compose deployment on 4 CPUs at
   5,000 events/s (targets: p99 under 50 ms, queryable within 5 s, nothing lost):
 

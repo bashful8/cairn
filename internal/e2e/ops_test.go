@@ -51,6 +51,24 @@ func TestStatusWhileEventsAreLocked(t *testing.T) {
 	}
 }
 
+// Verifies: R-OPS-01 — a client sending bad events shows up in status.
+func TestStatusCountsRejections(t *testing.T) {
+	w := newWorld(t, "single")
+	base, stop := w.start("all")
+	key := w.setup(base, "default")
+	w.send(base, key, `{"code":"sales.order.placed","payload":{"total":1}}`)
+	if status, got := w.call("POST", base+"/v1/events", key,
+		`[{"code":"no.such.event"},{"code":"no.such.event"},{"code":"sales.order.placed"}]`); status != 202 {
+		t.Fatal(status, got)
+	}
+	stop() // shutting down saves what was counted
+	admin, _ := w.start("admin")
+	got, _ := w.must(200, "GET", admin+"/status", adminToken, "")["rejected_since_yesterday"].(map[string]any)
+	if got["default/shop unknown_code"] != 2.0 || got["default/shop schema_invalid"] != 1.0 {
+		t.Fatalf("rejected: %v", got)
+	}
+}
+
 // Verifies: R-PRF-01 (that `cairn bench` measures; the SLO itself needs the reference machine)
 func TestBench(t *testing.T) {
 	w := newWorld(t, "single")

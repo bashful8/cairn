@@ -12,6 +12,7 @@ All notable changes follow [Conventional Commits](https://www.conventionalcommit
 - Reference compose deployment; TypeScript, Kotlin and Swift SDKs with a shared conformance suite.
 - `s3://` archives, indexes for `indexed` attributes, hourly self-telemetry.
 - `cairn push|pull` of `events.yaml`.
+- `status` counts rejected events by app and reason.
 - `cairn dlq list|replay` for dead-lettered events.
 - Status shows backlog age and the oldest unexported event; alerts for a stuck worker or stale archive.
 

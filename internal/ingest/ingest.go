@@ -92,6 +92,8 @@ type Pipeline struct {
 	pub     ports.Publisher
 	// DefaultMinTrust applies when neither the event nor the application sets one.
 	DefaultMinTrust string
+	// OnReject, if set, is told of every refused item of a request that was answered.
+	OnReject func(org, app, reason string)
 }
 
 // New builds a pipeline.
@@ -138,6 +140,12 @@ next:
 	if len(batch) > 0 {
 		if err := p.pub.Publish(ctx, batch); err != nil {
 			return Result{}, err
+		}
+	}
+	// Counted last: a request that failed will be retried whole.
+	if p.OnReject != nil {
+		for _, r := range res.Rejected {
+			p.OnReject(req.Key.Org, req.Key.App, r.Code)
 		}
 	}
 	return res, nil

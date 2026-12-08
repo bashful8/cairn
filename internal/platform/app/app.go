@@ -120,7 +120,11 @@ func Serve(ctx context.Context, cfg config.Config, mode string, log *slog.Logger
 			}
 			background.Go(func() { cache.Watch(ctx, log) })
 			limits := ingest.Limits{Key: float64(cfg.RateLimitKey), IP: float64(cfg.RateLimitIP)}
-			mux.Handle("/v1/events", ingest.Handler(ingest.New(cache, bus, cfg.DefaultMinTrust), limits, log))
+			pipeline := ingest.New(cache, bus, cfg.DefaultMinTrust)
+			refused := &rejections{}
+			pipeline.OnReject = refused.add
+			background.Go(func() { refused.run(ctx, pool, log) })
+			mux.Handle("/v1/events", ingest.Handler(pipeline, limits, log))
 		}
 		if runs("worker") {
 			consumer, err := bus.Consumer(ctx)

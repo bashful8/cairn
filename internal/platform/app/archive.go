@@ -103,6 +103,8 @@ type Status struct {
 	DatabaseBytes  int64      `json:"database_bytes"`
 	ArchiveEnabled bool       `json:"archive_enabled"`
 	Warning        string     `json:"warning,omitempty"`
+	// Events refused since yesterday (UTC), by "<org>/<app> <reason>".
+	Rejected map[string]int64 `json:"rejected_since_yesterday"`
 }
 
 // A stalled database is what status has to report, so it never waits long on it.
@@ -140,6 +142,17 @@ func status(ctx context.Context, pool *pgxpool.Pool, js jetstream.JetStream, arc
 		pg_database_size(current_database())`).
 		Scan(&s.HotRows, &s.ArchivedParts, &s.LastExport, &s.DatabaseBytes)
 	if err != nil {
+		return s, err
+	}
+	s.Rejected = map[string]int64{}
+	rows, err := pool.Query(ctx, `SELECT org || '/' || app || ' ' || reason, sum(events)::bigint FROM ops.rejections
+		WHERE day >= (now() AT TIME ZONE 'UTC')::date - 1 GROUP BY 1`)
+	if err != nil {
+		return s, err
+	}
+	var key string
+	var n int64
+	if _, err := pgx.ForEachRow(rows, []any{&key, &n}, func() error { s.Rejected[key] = n; return nil }); err != nil {
 		return s, err
 	}
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
