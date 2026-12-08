@@ -1,0 +1,8 @@
+github.com/jackc/pgx/v5
+github.com/nats-io/nats.go
+github.com/marcboeker/go-duckdb/v2
+github.com/santhosh-tekuri/jsonschema/v6
+github.com/modelcontextprotocol/go-sdk
+golang.org/x/time
+github.com/google/uuid
+gopkg.in/yaml.v3

@@ -1,0 +1,6 @@
+/bin/
+sdk/kotlin/build/
+sdk/kotlin/.gradle/
+sdk/kotlin/.kotlin/
+sdk/swift/.build/
+node_modules/

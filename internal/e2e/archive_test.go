@@ -1,0 +1,285 @@
+//go:build integration && !noduckdb
+
+package e2e
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/leandrolor/cairn/internal/adapters/duck"
+	"github.com/leandrolor/cairn/internal/adapters/filestore"
+	"github.com/leandrolor/cairn/internal/archive"
+	"github.com/leandrolor/cairn/internal/catalog"
+	"github.com/leandrolor/cairn/internal/mcpserver"
+	"github.com/leandrolor/cairn/internal/platform/app"
+)
+
+// seed stores three events (two by u1, one by u2) with a PII attribute on the event.
+func seed(t *testing.T) (*world, *archive.Archive) {
+	w := newWorld(t, "single")
+	base, stop := w.start("all")
+	key := w.setup(base, "default")
+	o := base + "/admin/v1/orgs/default"
+	w.must(201, "POST", o+"/events", adminToken, `{"app":"shop","code":"sales.order.placed","schema":{"type":"object","properties":{"total":{"type":"number"},"email":{"type":"string"}},"required":["total"]},"attributes":{"email":{"pii":true}}}`)
+	w.eventually("v2", func() bool {
+		_, out := w.call("POST", base+"/v1/events", key, `{"code":"sales.order.placed","schema_version":2,"event_id":"x"}`)
+		return out["rejected"].([]any)[0].(map[string]any)["code"] == "schema_invalid"
+	})
+	for i, actor := range []string{"u1", "u1", "u2"} {
+		w.send(base, key, fmt.Sprintf(`{"code":"sales.order.placed","actor_id":%q,"payload":{"total":%d,"email":"%s@x.test"}}`, actor, i+1, actor))
+	}
+	w.eventually("stored", func() bool { return w.count("true") == 3 })
+	stop()
+	a := &archive.Archive{Pool: w.pool, Store: filestore.Store{Root: t.TempDir()}, Codec: duck.Codec{}}
+	return w, a
+}
+
+// tomorrow makes today's events a complete day.
+func tomorrow() time.Time { return time.Now().Add(24 * time.Hour) }
+
+const everything = "SELECT event_id, event_code, actor_id, occurred_at, payload FROM all_events ORDER BY event_id"
+
+func snapshot(t *testing.T, a *archive.Archive, mask bool) string {
+	t.Helper()
+	res, err := a.Query(context.Background(), "default", everything, mask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// Verifies: R-ARC-01, R-ARC-03, R-QRY-01
+func TestExportPruneAndQueryEquality(t *testing.T) {
+	_, a := seed(t)
+	ctx := context.Background()
+	before := snapshot(t, a, false)
+	if !strings.Contains(before, "u2@x.test") {
+		t.Fatal(before)
+	}
+	if n, err := a.Export(ctx); err != nil || n != 0 {
+		t.Fatalf("an incomplete day was exported: %d %v", n, err)
+	}
+	if rows, _, err := a.Prune(ctx, 0, 0); err != nil || rows != 0 {
+		t.Fatalf("pruned unarchived rows: %d %v", rows, err)
+	}
+	a.Now = tomorrow
+	if n, err := a.Export(ctx); err != nil || n != 3 {
+		t.Fatalf("export: %d %v", n, err)
+	}
+	if n, err := a.Export(ctx); err != nil || n != 0 {
+		t.Fatalf("second export: %d %v", n, err)
+	}
+	if got := snapshot(t, a, false); got != before {
+		t.Fatalf("after export:\n%s\n%s", before, got)
+	}
+	if rows, parts, err := a.Prune(ctx, 0, 0); err != nil || rows != 3 || parts != 0 {
+		t.Fatalf("prune: %d %d %v", rows, parts, err)
+	}
+	if got := snapshot(t, a, false); got != before {
+		t.Fatalf("after prune:\n%s\n%s", before, got)
+	}
+	m, err := a.Manifests(ctx, "default")
+	if err != nil || len(m) != 1 || m[0].Rows != 3 || !strings.Contains(m[0].Path, "org=default/received_date=") {
+		t.Fatalf("manifest: %+v %v", m, err)
+	}
+
+	masked := snapshot(t, a, true)
+	if strings.Contains(masked, "@x.test") || !strings.Contains(masked, "total") {
+		t.Fatalf("mask: %s", masked)
+	}
+	for _, evil := range []string{
+		"SELECT * FROM read_csv('/etc/passwd')",
+		"COPY all_events TO '/tmp/cairn-leak.csv'",
+		"SET enable_external_access = true",
+	} {
+		if _, err := a.Query(ctx, "default", evil, false); err == nil {
+			t.Errorf("allowed: %s", evil)
+		}
+	}
+
+	a.Now = func() time.Time { return time.Now().Add(100 * 24 * time.Hour) }
+	if _, parts, err := a.Prune(ctx, 0, 90*24*time.Hour); err != nil || parts != 1 {
+		t.Fatalf("retention: %d %v", parts, err)
+	}
+}
+
+// Verifies: R-ARC-02
+func TestRestoreRebuildsPostgres(t *testing.T) {
+	w, a := seed(t)
+	ctx := context.Background()
+	before := snapshot(t, a, false)
+	a.Now = tomorrow
+	if _, err := a.Export(ctx); err != nil {
+		t.Fatal(err)
+	}
+	audit := func() (n int) {
+		if err := w.pool.QueryRow(ctx, "SELECT count(*) FROM ops.catalog_audit").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	history := audit()
+	if _, err := a.Restore(ctx); err == nil {
+		t.Fatal("restore over a live database must refuse")
+	}
+	if _, err := w.pool.Exec(ctx, "DROP SCHEMA catalog, events, views, ops CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Migrate(ctx, w.cfg, quiet); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := a.Restore(ctx); err != nil || n != 3 {
+		t.Fatalf("restore: %d %v", n, err)
+	}
+	if w.count("archived_at IS NOT NULL") != 3 {
+		t.Fatal("rows not restored")
+	}
+	if got := snapshot(t, a, false); got != before {
+		t.Fatalf("restored:\n%s\n%s", before, got)
+	}
+	var views int
+	if err := w.pool.QueryRow(ctx, "SELECT count(*) FROM pg_views WHERE schemaname='views'").Scan(&views); err != nil || views != 1 {
+		t.Fatalf("views: %d %v", views, err)
+	}
+	// The audit history comes back, and new entries continue after it.
+	if got := audit(); got != history || history == 0 {
+		t.Fatalf("audit: %d of %d", got, history)
+	}
+	store := &catalog.Store{Pool: w.pool}
+	if _, err := store.CreateToken(ctx, "admin", w.org("default")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Verifies: R-PRV-01
+func TestSubjectExportAndPurge(t *testing.T) {
+	w, a := seed(t)
+	ctx := context.Background()
+	a.Now = tomorrow
+	if _, err := a.Export(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if n, err := a.SubjectExport(ctx, "default", "u1", &out); err != nil || n != 2 {
+		t.Fatalf("export: %d %v", n, err)
+	}
+	if strings.Contains(out.String(), "u2@") {
+		t.Fatal("exported another subject")
+	}
+	a.Now = nil
+	if _, err := a.SubjectPurge(ctx, "default", "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshot(t, a, false); strings.Contains(got, "u1") || !strings.Contains(got, "u2") {
+		t.Fatalf("after purge: %s", got)
+	}
+	if w.count("actor_id='u1'") != 0 {
+		t.Fatal("hot rows remain")
+	}
+
+	// A late redelivery of the erased subject is dropped by the worker.
+	base, _ := w.start("all")
+	o := base + "/admin/v1/orgs/default"
+	key := w.must(201, "POST", o+"/apps/shop/keys", adminToken, `{"env":"prod","kind":"secret"}`)["key"].(string)
+	w.send(base, key, `[{"code":"sales.order.placed","actor_id":"u1","payload":{"total":1}},{"code":"sales.order.placed","actor_id":"u3","payload":{"total":1}}]`)
+	w.eventually("u3 stored", func() bool { return w.count("actor_id='u3'") == 1 })
+	if w.count("actor_id='u1'") != 0 {
+		t.Fatal("denylist not applied")
+	}
+}
+
+// Verifies: R-IMP-01
+func TestImportIsIdempotentAndBypassesHotPath(t *testing.T) {
+	w, a := seed(t)
+	ctx := context.Background()
+	line := func(id uuid.UUID, total int) string {
+		return fmt.Sprintf(`{"code":"sales.order.placed","event_id":%q,"occurred_at":"2020-03-04T05:06:07Z","payload":{"total":%d}}`+"\n", id, total)
+	}
+	one, two := uuid.New(), uuid.New()
+	for i, c := range []struct {
+		file string
+		want int
+	}{{line(one, 1), 1}, {line(one, 1), 0}, {line(one, 1) + line(two, 2), 1}} {
+		if n, err := a.Import(ctx, "default", "shop", "prod", strings.NewReader(c.file)); err != nil || n != c.want {
+			t.Fatalf("import %d: %d %v", i, n, err)
+		}
+	}
+	// Verifies: R-OPS-01 — an import must not look like an export.
+	exports := func() (n int) {
+		if err := w.pool.QueryRow(ctx, "SELECT count(*) FROM ops.export_state").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if exports() != 0 {
+		t.Fatal("import recorded as an export")
+	}
+	if _, err := a.Export(ctx); err != nil || exports() != 1 {
+		t.Fatalf("export not recorded: %d %v", exports(), err)
+	}
+	if _, err := a.Import(ctx, "default", "shop", "prod", strings.NewReader(line(uuid.New(), 1)+`{"code":"no.such.event"}`)); err == nil {
+		t.Fatal("invalid file accepted")
+	}
+	res, err := a.Query(ctx, "default", "SELECT count(*) FROM all_events WHERE trust='imported'", false)
+	if err != nil || fmt.Sprint(res.Rows[0][0]) != "2" {
+		t.Fatalf("query: %v %v", res.Rows, err)
+	}
+	if w.count("trust='imported'") != 0 {
+		t.Fatal("import touched Postgres")
+	}
+}
+
+// Verifies: R-MCP-01, R-MCP-02
+func TestMCPDiscoversAndOnlyDrafts(t *testing.T) {
+	w, a := seed(t)
+	ctx := context.Background()
+	server, client := mcp.NewInMemoryTransports()
+	ss, err := mcpserver.New(&catalog.Store{Pool: w.pool}, a, w.org("default")).Connect(ctx, server, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(ctx, client, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	call := func(name string, args map[string]any) (string, bool) {
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(res)
+		return string(b), res.IsError
+	}
+	if got, bad := call("list_events", nil); bad || !strings.Contains(got, "sales.order.placed") {
+		t.Fatalf("list: %s", got)
+	}
+	draft := map[string]any{"app": "shop", "code": "sales.order.shipped", "description": "d", "schema": map[string]any{"type": "object"}}
+	if got, bad := call("propose_event", draft); bad || !strings.Contains(got, "draft") {
+		t.Fatalf("propose: %s", got)
+	}
+	draft["code"] = "sales.order.placed"
+	if got, bad := call("propose_event", draft); !bad {
+		t.Fatalf("changed a live event: %s", got)
+	}
+	var live int
+	if err := w.pool.QueryRow(ctx, "SELECT count(*) FROM catalog.event_definitions WHERE status<>'draft'").Scan(&live); err != nil || live != 1 {
+		t.Fatalf("live events: %d %v", live, err)
+	}
+	got, bad := call("query", map[string]any{"sql": everything})
+	if bad || strings.Contains(got, "@x.test") {
+		t.Fatalf("query must mask PII: %s", got)
+	}
+}

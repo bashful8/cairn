@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes follow [Conventional Commits](https://www.conventionalcommits.org) and [SemVer](https://semver.org).
+
+## Unreleased
+
+### Added
+- M0 platform skeleton: `cairn serve|migrate|version`, environment configuration, migration runner, `/healthz` and `/readyz`, integration test helpers.
+- Ingestion (`POST /v1/events`), JetStream worker, dead-letter stream, rate limits and trust levels.
+- Catalog with versioned schemas, typed views, organizations, keys, tokens and the admin API.
+- Parquet archive, restore, pruning, queries, historical import, subject export/purge, MCP server, status, bench.
+- Reference compose deployment; TypeScript, Kotlin and Swift SDKs with a shared conformance suite.
+- `s3://` archives, indexes for `indexed` attributes, hourly self-telemetry.
+- `cairn push|pull` of `events.yaml`.
+- Status shows backlog age and the oldest unexported event; alerts for a stuck worker or stale archive.
+
+### Fixed (from scenario evaluations)
+- A schema change whose typed view cannot follow is refused whole; views built on typed views survive new fields.
+- Clearer rejection and MCP messages; nullable fields keep their type in views.
+- Restore brings back the catalog audit history.
+- Subject export and purge cover the dead-letter stream.
+
+- Events whose codes map to the same view name are refused; every view exposes `payload`.
+
+- `status` answers while the events table is locked; `last_export` is no longer advanced by imports or purges.
+- Dead-lettering is logged; typed views keep their column order after a restore.
+
+### Changed
+- The accepted events of a request are published as one JetStream message, shared by concurrent requests.
+- Caddy keeps more upstream connections; `cairn bench` sends at the requested rate and counts waiting time.
+- The dependency check covers every module of `go list -m all`; transitive ones are listed in `deps.transitive`.

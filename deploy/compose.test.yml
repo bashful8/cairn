@@ -1,0 +1,43 @@
+# Shared, lightweight test stack (~1.5 GB RAM). Tasks isolate via CAIRN_TEST_DB and CAIRN_TEST_STREAM_PREFIX.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: cairn
+      POSTGRES_PASSWORD: cairn
+    command: >
+      postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+               -c shared_buffers=256MB -c max_connections=200
+    tmpfs:
+      - /var/lib/postgresql/data:size=1g
+    ports: ["55432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cairn"]
+      interval: 2s
+      retries: 30
+
+  nats:
+    image: nats:2.11-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    tmpfs:
+      - /data:size=256m
+    ports: ["54222:4222", "58222:8222"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8222/healthz || exit 1"]
+      interval: 2s
+      retries: 30
+
+  # S3-compatible server for the s3:// archive tests; it verifies SigV4 signatures.
+  s3:
+    image: chrislusf/seaweedfs:latest
+    command: ["server", "-s3", "-dir=/data", "-ip.bind=0.0.0.0", "-volume.max=20", "-master.volumeSizeLimitMB=64"]
+    environment:
+      AWS_ACCESS_KEY_ID: cairn
+      AWS_SECRET_ACCESS_KEY: cairn-secret
+    tmpfs:
+      - /data:size=512m
+    ports: ["59000:8333"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8333"]
+      interval: 2s
+      retries: 30

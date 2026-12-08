@@ -1,0 +1,11 @@
+{$CAIRN_DOMAIN::80} {
+	# Admin routes are internal: reach them on the loopback port of the cairn container.
+	@admin path /admin /admin/* /status
+	respond @admin 404
+	reverse_proxy cairn:8080 {
+		transport http {
+			# The default keeps 32 idle connections; above that concurrency every request dials anew.
+			keepalive_idle_conns_per_host 512
+		}
+	}
+}

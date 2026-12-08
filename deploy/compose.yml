@@ -1,0 +1,85 @@
+# Reference deployment: docker compose -f deploy/compose.yml up -d --wait
+# Set POSTGRES_PASSWORD and CAIRN_ADMIN_TOKEN_HASH (printf %s "$TOKEN" | sha256sum).
+x-cairn: &cairn
+  image: cairn:local
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile
+  environment:
+    CAIRN_PG_URL: postgres://cairn:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/cairn?sslmode=disable
+    CAIRN_NATS_URL: nats://nats:4222
+    CAIRN_ADMIN_TOKEN_HASH: ${CAIRN_ADMIN_TOKEN_HASH:-}
+    CAIRN_TENANCY: ${CAIRN_TENANCY:-single}
+    # Local volume by default. Back it up: it is the complete record.
+    ARCHIVE_TARGET: ${ARCHIVE_TARGET:-file:///var/lib/cairn}
+    AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    AWS_REGION: ${AWS_REGION:-}
+    CAIRN_S3_ENDPOINT: ${CAIRN_S3_ENDPOINT:-}
+    CAIRN_ARCHIVE_ALLOW_LOCAL: "true"
+  volumes: [archive:/var/lib/cairn]
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: cairn
+      POSTGRES_DB: cairn
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck:
+      # TCP, so the temporary server of the first-time init does not count as ready.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U cairn -d cairn"]
+      interval: 2s
+      retries: 30
+    restart: unless-stopped
+
+  nats:
+    image: nats:2.11-alpine
+    command: ["-c", "/etc/nats/nats.conf"]
+    volumes:
+      - nats:/data
+      - ./nats.conf:/etc/nats/nats.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8222/healthz || exit 1"]
+      interval: 2s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    <<: *cairn
+    command: ["migrate"]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  cairn:
+    <<: *cairn
+    ports: ["127.0.0.1:${CAIRN_LOCAL_PORT:-8080}:8080"]
+    depends_on:
+      nats: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/readyz"]
+      interval: 2s
+      retries: 30
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      CAIRN_DOMAIN: ${CAIRN_DOMAIN:-:80}
+    ports:
+      - "${CAIRN_HTTP_PORT:-80}:80"
+      - "${CAIRN_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on:
+      cairn: {condition: service_healthy}
+    restart: unless-stopped
+
+volumes:
+  archive:
+  pg:
+  nats:
+  caddy:

@@ -1,0 +1,8 @@
+[
+ {"name":"batches in order","events":5,"batchSize":2,"responses":[],"expect":{"requests":[2,2,1],"delivered":5,"rejected":0,"dropped":0,"pending":0}},
+ {"name":"splits at 1 MB","events":40,"padBytes":30000,"batchSize":500,"responses":[],"expect":{"requests":[34,6],"delivered":40,"rejected":0,"dropped":0,"pending":0}},
+ {"name":"retries 503 and 429 and network errors","events":2,"batchSize":10,"maxRetries":3,"responses":[{"status":503},{"status":429,"retryAfter":1},{"status":0}],"expect":{"requests":[2,2,2,2],"delivered":2,"rejected":0,"dropped":0,"pending":0}},
+ {"name":"keeps events when retries run out","events":3,"batchSize":2,"maxRetries":1,"responses":[{"status":503},{"status":503}],"expect":{"requests":[2,2],"delivered":0,"rejected":0,"dropped":0,"pending":3}},
+ {"name":"does not retry rejected items","events":3,"batchSize":10,"responses":[{"status":202,"rejected":[{"index":1,"code":"unknown_code","message":"m"}]}],"expect":{"requests":[3],"delivered":2,"rejected":1,"dropped":0,"pending":0}},
+ {"name":"drops on a permanent error and goes on","events":3,"batchSize":2,"responses":[{"status":401}],"expect":{"requests":[2,1],"delivered":1,"rejected":0,"dropped":2,"pending":0}}
+]
