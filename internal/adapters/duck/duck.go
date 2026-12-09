@@ -132,6 +132,27 @@ func (Codec) Read(ctx context.Context, local string) (out []*domain.Event, err e
 	return out, rows.Err()
 }
 
+// onlySelect refuses anything but one SELECT: the allowed directory is writable too, so COPY or ATTACH
+// could overwrite the archive. DuckDB's own parser decides; it serialises SELECT statements only.
+func (d *db) onlySelect(ctx context.Context, query string) error {
+	var tree string
+	if err := d.QueryRowContext(ctx, "SELECT json_serialize_sql("+literal(query)+")::VARCHAR").Scan(&tree); err != nil {
+		return fmt.Errorf("%w query: %v", domain.ErrInvalid, err)
+	}
+	var parsed struct {
+		Error      bool              `json:"error"`
+		Message    string            `json:"error_message"`
+		Statements []json.RawMessage `json:"statements"`
+	}
+	if err := json.Unmarshal([]byte(tree), &parsed); err != nil {
+		return fmt.Errorf("parse query: %w", err)
+	}
+	if parsed.Error || len(parsed.Statements) != 1 || strings.ContainsRune(query, 0) {
+		return fmt.Errorf("%w query: send exactly one SELECT statement %s", domain.ErrInvalid, parsed.Message)
+	}
+	return nil
+}
+
 // Query runs sql over the view all_events = Parquet parts ∪ hot rows, deduplicated by event_id.
 // The database is a throwaway: file and network access are limited to src.Dir and then locked.
 func Query(ctx context.Context, src Source, query string, maxRows int) (res Result, err error) {
@@ -140,6 +161,9 @@ func Query(ctx context.Context, src Source, query string, maxRows int) (res Resu
 		return res, err
 	}
 	defer func() { err = errors.Join(err, d.Close()) }()
+	if err := d.onlySelect(ctx, query); err != nil {
+		return res, err
+	}
 	if err := d.load(ctx, "hot", src.Hot); err != nil {
 		return res, err
 	}
