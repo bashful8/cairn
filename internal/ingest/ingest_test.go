@@ -186,7 +186,7 @@ func TestDelegatedTokenExpiryAndIP(t *testing.T) {
 		t.Error("valid refused")
 	}
 	for in, want := range map[string]string{"1.2.3.4": "1.2.3.0", "2001:db8:1:2::3": "2001:db8:1::", "x": ""} {
-		if got := truncateIP(in); got != want {
+		if got := domain.TruncateIP(in); got != want {
 			t.Errorf("truncate %s = %s", in, got)
 		}
 	}

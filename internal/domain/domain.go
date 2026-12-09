@@ -4,7 +4,9 @@ package domain
 import (
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -97,3 +99,42 @@ var (
 	ErrConflict = errors.New("conflict")
 	ErrInvalid  = errors.New("invalid")
 )
+
+// HasNUL reports whether a decoded JSON value holds U+0000, which Postgres cannot store.
+func HasNUL(v any) bool {
+	switch x := v.(type) {
+	case string:
+		return strings.ContainsRune(x, 0)
+	case []any:
+		for _, e := range x {
+			if HasNUL(e) {
+				return true
+			}
+		}
+	case map[string]any:
+		for k, e := range x {
+			if strings.ContainsRune(k, 0) || HasNUL(e) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TruncateIP keeps /24 of IPv4 and /48 of IPv6.
+func TruncateIP(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ""
+	}
+	a = a.Unmap().WithZone("")
+	bits := 48
+	if a.Is4() {
+		bits = 24
+	}
+	p, err := a.Prefix(bits)
+	if err != nil {
+		return ""
+	}
+	return p.Addr().String()
+}

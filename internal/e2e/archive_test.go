@@ -238,6 +238,21 @@ func TestImportIsIdempotentAndBypassesHotPath(t *testing.T) {
 	if w.count("trust='imported'") != 0 {
 		t.Fatal("import touched Postgres")
 	}
+	// Verifies: R-ARC-02, R-PRV-01 — imports meet the rules that restore and privacy rely on.
+	odd := func(extra string) string {
+		return `{"code":"sales.order.placed","event_id":"` + uuid.NewString() +
+			`","occurred_at":"2024-02-01T00:00:00Z","payload":{"total":1},` + extra + "}\n"
+	}
+	if _, err := a.Import(ctx, "default", "shop", "prod", strings.NewReader(odd(`"actor_id":"a\u0000b"`))); err == nil {
+		t.Fatal("U+0000 accepted")
+	}
+	if n, err := a.Import(ctx, "default", "shop", "prod", strings.NewReader(odd(`"ip":"203.0.113.77"`))); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	full, err := a.Query(ctx, "default", "SELECT ip FROM all_events WHERE ip LIKE '203.%'", false)
+	if err != nil || len(full.Rows) != 1 || full.Rows[0][0] != "203.0.113.0" {
+		t.Fatalf("ip: %v %v", full.Rows, err)
+	}
 }
 
 // Verifies: R-MCP-01, R-MCP-02

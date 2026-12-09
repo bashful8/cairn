@@ -1,6 +1,6 @@
 # ADR 0004 — YAML dependency for `events.yaml`
 
-**Status:** proposed (2026-12-08)
+**Status:** accepted (2026-12-08)
 
 **Context:** The architecture requires `cairn push/pull` to sync `events.yaml`. The standard library has no YAML
 parser, and `deps.allow` requires an ADR for each new direct dependency (R-SIM-01).

@@ -210,7 +210,7 @@ func (p *Pipeline) decode(_ *Request, it *item) error {
 	if err := json.Unmarshal(it.raw, &v); err != nil {
 		return reject(SchemaInvalid, "a number is too large to store")
 	}
-	if hasNUL(v) {
+	if domain.HasNUL(v) {
 		return reject(SchemaInvalid, "strings must not contain U+0000")
 	}
 	if fields, ok := v.(map[string]any); ok {
@@ -254,26 +254,6 @@ func decodeProblem(raw []byte, err error) string {
 		return `"` + typ.Field + `" must be ` + want
 	}
 	return "event could not be read: " + err.Error()
-}
-
-func hasNUL(v any) bool {
-	switch x := v.(type) {
-	case string:
-		return strings.ContainsRune(x, 0)
-	case []any:
-		for _, e := range x {
-			if hasNUL(e) {
-				return true
-			}
-		}
-	case map[string]any:
-		for k, e := range x {
-			if strings.ContainsRune(k, 0) || hasNUL(e) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func (p *Pipeline) resolve(req *Request, it *item) error {

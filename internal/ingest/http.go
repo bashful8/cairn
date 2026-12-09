@@ -124,7 +124,7 @@ func Handler(p *Pipeline, limits Limits, log *slog.Logger) http.Handler {
 		}
 		ip := clientIP(r)
 		req := &Request{
-			Key: key, Trust: domain.TrustSigned, IP: truncateIP(ip), Now: now,
+			Key: key, Trust: domain.TrustSigned, IP: domain.TruncateIP(ip), Now: now,
 			UserAgent: r.UserAgent(), Locale: firstLocale(r.Header.Get("Accept-Language")), Origin: origin,
 		}
 		if key.Public {
@@ -228,24 +228,6 @@ func clientIP(r *http.Request) string {
 		return a.String()
 	}
 	return host
-}
-
-// truncateIP keeps /24 of IPv4 and /48 of IPv6.
-func truncateIP(ip string) string {
-	a, err := netip.ParseAddr(ip)
-	if err != nil {
-		return ""
-	}
-	a = a.Unmap().WithZone("")
-	bits := 48
-	if a.Is4() {
-		bits = 24
-	}
-	p, err := a.Prefix(bits)
-	if err != nil {
-		return ""
-	}
-	return p.Addr().String()
 }
 
 func firstLocale(h string) string {

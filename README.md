@@ -178,7 +178,8 @@ The credentials need list, get, put and delete, including object versions.
 - Subject export and purge cover Postgres, the dead-letter stream and the archive, but not your own backups.
 - A query loads all not-yet-exported rows into memory (cap: 1,000,000).
 - SDK queues are in memory.
-- Consent handling is not implemented.
+- Consent is the sending application's job: do not send what you have no consent for.
+- Above about 2,000 events/s, send batches: one event per request misses the latency target (see below).
 - Dead letters can be replayed but not discarded: they hold events that were acknowledged.
 - **Send events in batches where you can.** `scripts/slo.sh` runs the compose deployment on 4 CPUs at
   5,000 events/s (targets: p99 under 50 ms, queryable within 5 s, nothing lost):

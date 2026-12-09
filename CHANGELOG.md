@@ -29,6 +29,9 @@ All notable changes follow [Conventional Commits](https://www.conventionalcommit
 - `status` answers while the events table is locked; `last_export` is no longer advanced by imports or purges.
 - Dead-lettering is logged; typed views keep their column order after a restore.
 
+- Queries accept one SELECT only: other statements could overwrite archive files.
+- `import` refuses U+0000, which would have broken a later restore, and truncates IP addresses.
+
 ### Changed
 - The accepted events of a request are published as one JetStream message, shared by concurrent requests.
 - Caddy keeps more upstream connections; `cairn bench` sends at the requested rate and counts waiting time.

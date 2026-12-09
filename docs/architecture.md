@@ -45,7 +45,7 @@ Event code `<domain>.<entity>.<past_action>`, unique per app (or `scope: org` sh
 ## Query, ops, privacy
 - DuckDB `all_events` = Parquet + not-yet-exported Postgres rows; `cairn query`, MCP `query`; read-only, timeouts, row limits.
 - `/healthz`, `/readyz`, `/status`; self-telemetry events to app `_cairn`; slog JSON; `CAIRN_ALERT_WEBHOOK`.
-- LGPD: `cairn subject export|purge` across Postgres, Parquet (rewrite + delete old versions) and a 7-day worker denylist; IP truncation; PII masked for developer token; consent honoured.
+- LGPD: `cairn subject export|purge` across Postgres, Parquet (rewrite + delete old versions) and a 7-day worker denylist; IP truncation; PII masked for developer token. Consent is the sending application's responsibility: it does not send events it has no consent for, and Cairn records none.
 
 ## SLO (reference: 4 vCPU/16 GB)
 10M events/day, 5k events/s peak, p99 ingest < 50 ms, queryable < 5 s, zero loss after 202.

@@ -1,6 +1,6 @@
 # ADR 0003 — Choices made while implementing
 
-**Status:** proposed (2026-12-07) — each one departs from or fills a gap in the architecture; review them.
+**Status:** accepted (2026-12-08; proposed 2026-12-07) — each one departs from or fills a gap in the architecture.
 
 - The Postgres key is `(event_id, occurred_at, org_id)`, so one tenant cannot suppress another's events.
 - `EVENTS` uses work-queue retention, so `MaxBytes` measures only the backlog.

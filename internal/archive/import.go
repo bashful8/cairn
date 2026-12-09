@@ -38,6 +38,14 @@ func (a *Archive) Import(ctx context.Context, org, app, env string, r io.Reader)
 		if len(scan.Bytes()) == 0 {
 			continue
 		}
+		// What the API refuses is refused here too: restore loads imports into Postgres.
+		var raw any
+		if err := json.Unmarshal(scan.Bytes(), &raw); err != nil {
+			return 0, fmt.Errorf("line %d: %w", line, err)
+		}
+		if domain.HasNUL(raw) {
+			return 0, fmt.Errorf("line %d: strings must not contain U+0000", line)
+		}
 		e := &domain.Event{}
 		if err := json.Unmarshal(scan.Bytes(), e); err != nil {
 			return 0, fmt.Errorf("line %d: %w", line, err)
@@ -67,6 +75,7 @@ func (a *Archive) Import(ctx context.Context, org, app, env string, r io.Reader)
 		}
 		e.OrgID, e.AppID, e.Org, e.App, e.Env, e.Trust = orgID, appID, org, app, env, domain.TrustImported
 		e.OccurredAt = e.OccurredAt.UTC().Truncate(time.Microsecond)
+		e.IP = domain.TruncateIP(e.IP)
 		e.ReceivedAt = e.OccurredAt // deterministic across re-imports
 		month := e.OccurredAt.Format("2006-01")
 		if months[month] == nil {
