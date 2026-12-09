@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/leandrolor/cairn/internal/domain"
+	"github.com/bashful8/cairn/internal/domain"
 )
 
 type defKey struct {

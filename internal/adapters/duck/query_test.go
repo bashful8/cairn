@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/leandrolor/cairn/internal/domain"
+	"github.com/bashful8/cairn/internal/domain"
 )
 
 // Verifies: R-QRY-01, R-ARC-01 — a query can read, and nothing it says can change the archive.

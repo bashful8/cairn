@@ -8,8 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/leandrolor/cairn/internal/adapters/postgres"
-	"github.com/leandrolor/cairn/internal/catalog"
+	"github.com/bashful8/cairn/internal/adapters/postgres"
+	"github.com/bashful8/cairn/internal/catalog"
 )
 
 const auditTable = "ops.catalog_audit"

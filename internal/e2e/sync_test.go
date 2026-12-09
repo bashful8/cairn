@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/leandrolor/cairn/internal/catalog"
+	"github.com/bashful8/cairn/internal/catalog"
 )
 
 const eventsYAML = `events:

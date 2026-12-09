@@ -17,12 +17,12 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/leandrolor/cairn/internal/adapters/natsbus"
-	"github.com/leandrolor/cairn/internal/catalog"
-	"github.com/leandrolor/cairn/internal/domain"
-	"github.com/leandrolor/cairn/internal/mcpserver"
-	"github.com/leandrolor/cairn/internal/platform/cli"
-	"github.com/leandrolor/cairn/internal/platform/config"
+	"github.com/bashful8/cairn/internal/adapters/natsbus"
+	"github.com/bashful8/cairn/internal/catalog"
+	"github.com/bashful8/cairn/internal/domain"
+	"github.com/bashful8/cairn/internal/mcpserver"
+	"github.com/bashful8/cairn/internal/platform/cli"
+	"github.com/bashful8/cairn/internal/platform/config"
 )
 
 // Run executes the one-shot commands.

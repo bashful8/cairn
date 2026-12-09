@@ -20,8 +20,8 @@ import (
 
 	"golang.org/x/time/rate"
 
-	"github.com/leandrolor/cairn/internal/domain"
-	"github.com/leandrolor/cairn/internal/ports"
+	"github.com/bashful8/cairn/internal/domain"
+	"github.com/bashful8/cairn/internal/ports"
 )
 
 // HashToken is how keys and tokens are stored.

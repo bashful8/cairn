@@ -12,8 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/leandrolor/cairn/internal/platform/testenv"
-	"github.com/leandrolor/cairn/migrations"
+	"github.com/bashful8/cairn/internal/platform/testenv"
+	"github.com/bashful8/cairn/migrations"
 )
 
 func fresh(t *testing.T) *pgxpool.Pool {

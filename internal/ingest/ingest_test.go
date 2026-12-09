@@ -14,8 +14,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/leandrolor/cairn/internal/domain"
-	"github.com/leandrolor/cairn/internal/ports"
+	"github.com/bashful8/cairn/internal/domain"
+	"github.com/bashful8/cairn/internal/ports"
 )
 
 type schema struct{ err error }

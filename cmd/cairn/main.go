@@ -10,9 +10,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/leandrolor/cairn/internal/platform/app"
-	"github.com/leandrolor/cairn/internal/platform/cli"
-	"github.com/leandrolor/cairn/internal/platform/config"
+	"github.com/bashful8/cairn/internal/platform/app"
+	"github.com/bashful8/cairn/internal/platform/cli"
+	"github.com/bashful8/cairn/internal/platform/config"
 )
 
 // Set with -ldflags "-X main.version=... -X main.commit=...".

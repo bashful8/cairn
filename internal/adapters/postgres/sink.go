@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/leandrolor/cairn/internal/domain"
+	"github.com/bashful8/cairn/internal/domain"
 )
 
 // Columns of events.events, in COPY order.

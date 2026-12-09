@@ -14,7 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"gopkg.in/yaml.v3"
 
-	"github.com/leandrolor/cairn/internal/domain"
+	"github.com/bashful8/cairn/internal/domain"
 )
 
 // File is the events.yaml document that `cairn push` and `cairn pull` exchange.

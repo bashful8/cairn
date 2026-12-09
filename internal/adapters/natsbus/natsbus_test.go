@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/leandrolor/cairn/internal/domain"
+	"github.com/bashful8/cairn/internal/domain"
 )
 
 // Verifies: R-ING-02

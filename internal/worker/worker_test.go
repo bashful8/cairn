@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/leandrolor/cairn/internal/domain"
-	"github.com/leandrolor/cairn/internal/ports"
+	"github.com/bashful8/cairn/internal/domain"
+	"github.com/bashful8/cairn/internal/ports"
 )
 
 type msg struct {

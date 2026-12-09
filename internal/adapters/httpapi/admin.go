@@ -11,9 +11,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/leandrolor/cairn/internal/catalog"
-	"github.com/leandrolor/cairn/internal/domain"
-	"github.com/leandrolor/cairn/internal/ingest"
+	"github.com/bashful8/cairn/internal/catalog"
+	"github.com/bashful8/cairn/internal/domain"
+	"github.com/bashful8/cairn/internal/ingest"
 )
 
 // Admin serves /admin/v1. Every route acts inside an explicit organization.

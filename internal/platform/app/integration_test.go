@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leandrolor/cairn/internal/platform/config"
-	"github.com/leandrolor/cairn/internal/platform/testenv"
+	"github.com/bashful8/cairn/internal/platform/config"
+	"github.com/bashful8/cairn/internal/platform/testenv"
 )
 
 func TestMigrateThenServeIsReady(t *testing.T) {

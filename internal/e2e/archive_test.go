@@ -13,12 +13,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/leandrolor/cairn/internal/adapters/duck"
-	"github.com/leandrolor/cairn/internal/adapters/filestore"
-	"github.com/leandrolor/cairn/internal/archive"
-	"github.com/leandrolor/cairn/internal/catalog"
-	"github.com/leandrolor/cairn/internal/mcpserver"
-	"github.com/leandrolor/cairn/internal/platform/app"
+	"github.com/bashful8/cairn/internal/adapters/duck"
+	"github.com/bashful8/cairn/internal/adapters/filestore"
+	"github.com/bashful8/cairn/internal/archive"
+	"github.com/bashful8/cairn/internal/catalog"
+	"github.com/bashful8/cairn/internal/mcpserver"
+	"github.com/bashful8/cairn/internal/platform/app"
 )
 
 // seed stores three events (two by u1, one by u2) with a PII attribute on the event.

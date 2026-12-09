@@ -18,11 +18,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/leandrolor/cairn/internal/adapters/duck"
-	"github.com/leandrolor/cairn/internal/adapters/filestore"
-	"github.com/leandrolor/cairn/internal/adapters/s3store"
-	"github.com/leandrolor/cairn/internal/archive"
-	"github.com/leandrolor/cairn/internal/platform/config"
+	"github.com/bashful8/cairn/internal/adapters/duck"
+	"github.com/bashful8/cairn/internal/adapters/filestore"
+	"github.com/bashful8/cairn/internal/adapters/s3store"
+	"github.com/bashful8/cairn/internal/archive"
+	"github.com/bashful8/cairn/internal/platform/config"
 )
 
 const maintenanceEvery = time.Hour

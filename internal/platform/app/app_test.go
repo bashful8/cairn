@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/leandrolor/cairn/internal/platform/config"
+	"github.com/bashful8/cairn/internal/platform/config"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))

@@ -15,8 +15,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/leandrolor/cairn/internal/domain"
-	"github.com/leandrolor/cairn/internal/ingest"
+	"github.com/bashful8/cairn/internal/domain"
+	"github.com/bashful8/cairn/internal/ingest"
 )
 
 // Channel is the NOTIFY channel that invalidates API caches.

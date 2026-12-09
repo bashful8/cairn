@@ -19,11 +19,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/leandrolor/cairn/internal/catalog"
-	"github.com/leandrolor/cairn/internal/ingest"
-	"github.com/leandrolor/cairn/internal/platform/app"
-	"github.com/leandrolor/cairn/internal/platform/config"
-	"github.com/leandrolor/cairn/internal/platform/testenv"
+	"github.com/bashful8/cairn/internal/catalog"
+	"github.com/bashful8/cairn/internal/ingest"
+	"github.com/bashful8/cairn/internal/platform/app"
+	"github.com/bashful8/cairn/internal/platform/config"
+	"github.com/bashful8/cairn/internal/platform/testenv"
 )
 
 const adminToken = "test-admin-token"

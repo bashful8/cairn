@@ -16,7 +16,7 @@ import (
 	"github.com/google/uuid"
 	duckdb "github.com/marcboeker/go-duckdb/v2"
 
-	"github.com/leandrolor/cairn/internal/domain"
+	"github.com/bashful8/cairn/internal/domain"
 )
 
 // Available reports whether this build embeds DuckDB.

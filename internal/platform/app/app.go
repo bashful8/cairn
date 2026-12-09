@@ -15,16 +15,16 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/leandrolor/cairn/internal/adapters/httpapi"
-	"github.com/leandrolor/cairn/internal/adapters/natsbus"
-	"github.com/leandrolor/cairn/internal/adapters/postgres"
-	"github.com/leandrolor/cairn/internal/catalog"
-	"github.com/leandrolor/cairn/internal/domain"
-	"github.com/leandrolor/cairn/internal/ingest"
-	"github.com/leandrolor/cairn/internal/platform/config"
-	"github.com/leandrolor/cairn/internal/platform/migrate"
-	"github.com/leandrolor/cairn/internal/worker"
-	"github.com/leandrolor/cairn/migrations"
+	"github.com/bashful8/cairn/internal/adapters/httpapi"
+	"github.com/bashful8/cairn/internal/adapters/natsbus"
+	"github.com/bashful8/cairn/internal/adapters/postgres"
+	"github.com/bashful8/cairn/internal/catalog"
+	"github.com/bashful8/cairn/internal/domain"
+	"github.com/bashful8/cairn/internal/ingest"
+	"github.com/bashful8/cairn/internal/platform/config"
+	"github.com/bashful8/cairn/internal/platform/migrate"
+	"github.com/bashful8/cairn/internal/worker"
+	"github.com/bashful8/cairn/migrations"
 )
 
 const (

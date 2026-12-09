@@ -7,8 +7,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/leandrolor/cairn/internal/archive"
-	"github.com/leandrolor/cairn/internal/catalog"
+	"github.com/bashful8/cairn/internal/archive"
+	"github.com/bashful8/cairn/internal/catalog"
 )
 
 type listIn struct{}

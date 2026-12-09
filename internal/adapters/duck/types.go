@@ -1,6 +1,6 @@
 package duck
 
-import "github.com/leandrolor/cairn/internal/domain"
+import "github.com/bashful8/cairn/internal/domain"
 
 // Mask names payload fields to remove from one event code.
 type Mask struct {

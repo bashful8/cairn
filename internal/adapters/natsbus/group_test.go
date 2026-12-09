@@ -12,9 +12,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/leandrolor/cairn/internal/domain"
-	"github.com/leandrolor/cairn/internal/platform/testenv"
-	"github.com/leandrolor/cairn/internal/ports"
+	"github.com/bashful8/cairn/internal/domain"
+	"github.com/bashful8/cairn/internal/platform/testenv"
+	"github.com/bashful8/cairn/internal/ports"
 )
 
 func testBus(t *testing.T, maxBytes int64) (*Bus, jetstream.Stream) {

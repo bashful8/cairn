@@ -179,7 +179,7 @@ The credentials need list, get, put and delete, including object versions.
 - A query loads all not-yet-exported rows into memory (cap: 1,000,000).
 - SDK queues are in memory.
 - Consent is the sending application's job: do not send what you have no consent for.
-- Above about 2,000 events/s, send batches: one event per request misses the latency target (see below).
+- Above about 1,000 events/s, send batches: one event per request misses the latency target (see below).
 - Dead letters can be replayed but not discarded: they hold events that were acknowledged.
 - **Send events in batches where you can.** `scripts/slo.sh` runs the compose deployment on 4 CPUs at
   5,000 events/s (targets: p99 under 50 ms, queryable within 5 s, nothing lost):
@@ -196,7 +196,8 @@ The credentials need list, get, put and delete, including object versions.
 
   Over HTTPS (`TLS=1 scripts/slo.sh`) batches of 100 and 10 meet every target (p99 15 ms and 14 ms).
   One-event requests do not: 4,798/s with p99 2.4 s on HTTP/1.1, and 3,640/s with p99 16 s when the load
-  generator multiplexes them over HTTP/2. Nothing was lost.
+  generator multiplexes them over HTTP/2. Nothing was lost. On HTTP/1.1 they are within target at 1,000/s
+  (p99 13 ms, one run of two; the other reached 218 ms) and just over it at 2,000/s (53 ms).
 
 ## Development
 

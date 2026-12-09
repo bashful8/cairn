@@ -11,11 +11,11 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/leandrolor/cairn/internal/adapters/natsbus"
-	"github.com/leandrolor/cairn/internal/domain"
-	"github.com/leandrolor/cairn/internal/platform/app"
-	"github.com/leandrolor/cairn/internal/platform/cli"
-	"github.com/leandrolor/cairn/internal/platform/testenv"
+	"github.com/bashful8/cairn/internal/adapters/natsbus"
+	"github.com/bashful8/cairn/internal/domain"
+	"github.com/bashful8/cairn/internal/platform/app"
+	"github.com/bashful8/cairn/internal/platform/cli"
+	"github.com/bashful8/cairn/internal/platform/testenv"
 )
 
 // Verifies: R-PRV-01 for events parked in the dead-letter stream

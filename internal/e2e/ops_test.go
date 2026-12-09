@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leandrolor/cairn/internal/platform/app"
+	"github.com/bashful8/cairn/internal/platform/app"
 )
 
 // Verifies: R-OPS-01

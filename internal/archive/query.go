@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leandrolor/cairn/internal/adapters/duck"
-	"github.com/leandrolor/cairn/internal/domain"
+	"github.com/bashful8/cairn/internal/adapters/duck"
+	"github.com/bashful8/cairn/internal/domain"
 )
 
 const (

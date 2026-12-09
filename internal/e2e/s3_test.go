@@ -12,7 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/leandrolor/cairn/internal/adapters/s3store"
+	"github.com/bashful8/cairn/internal/adapters/s3store"
 )
 
 // Verifies: R-ARC-02, R-QRY-01, R-PRV-01 on an s3:// archive

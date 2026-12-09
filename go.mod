@@ -1,4 +1,4 @@
-module github.com/leandrolor/cairn
+module github.com/bashful8/cairn
 
 go 1.25.0
 
