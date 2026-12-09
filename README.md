@@ -56,6 +56,7 @@ activate events of its organization.
 
 Each queues events in memory and sends them in batches when you call `flush`. `url` is the ingest base URL.
 Use a public key in apps that users can inspect. Check the returned report: `rejected`, `dropped`, `pending`.
+Runnable samples are in `examples/`; `examples/run.sh` runs all three against the compose deployment.
 
 ```ts
 // sdk/typescript
