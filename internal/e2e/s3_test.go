@@ -68,3 +68,42 @@ func createBucket(t *testing.T, endpoint string) {
 		t.Fatal(err)
 	}
 }
+
+// Verifies: R-ARC-04 on an s3:// archive
+func TestDeltaTableOnS3(t *testing.T) {
+	endpoint := os.Getenv("CAIRN_TEST_S3_ENDPOINT")
+	if endpoint == "" {
+		t.Skip("CAIRN_TEST_S3_ENDPOINT unset")
+	}
+	_, a := seed(t)
+	ctx := context.Background()
+	store, err := s3store.New(s3store.Config{
+		Endpoint: endpoint, Bucket: "cairn-test", Prefix: uuid.NewString(), AccessKey: "cairn", SecretKey: "cairn-secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	createBucket(t, endpoint)
+	a.Store, a.Delta = store, true
+
+	a.Now = tomorrow
+	if n, err := a.Export(ctx); err != nil || n != 3 {
+		t.Fatalf("export: %d %v", n, err)
+	}
+	if st := sameAsManifests(t, a); st.Version != 0 || len(st.Files) != 1 {
+		t.Fatalf("after export: %+v", st)
+	}
+	if changed, err := a.SyncDelta(ctx, ""); err != nil || changed != 0 {
+		t.Fatalf("delta-sync of a table that is up to date: %d %v", changed, err)
+	}
+	if _, err := a.SubjectPurge(ctx, "default", "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if st := sameAsManifests(t, a); st.Version != 1 || len(st.Files) != 1 {
+		t.Fatalf("after purge: %+v", st)
+	}
+	if got := snapshot(t, a, false); strings.Contains(got, "u1") || !strings.Contains(got, "u2") {
+		t.Fatalf("after purge: %s", got)
+	}
+}

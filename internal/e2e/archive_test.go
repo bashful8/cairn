@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -302,17 +303,27 @@ func TestMCPDiscoversAndOnlyDrafts(t *testing.T) {
 	}
 }
 
-// deltaTable replays the Delta log of an organization straight from the store's directory.
+// deltaTable replays the Delta log of an organization through the archive's store, and checks that every
+// file it lists exists.
 func deltaTable(t *testing.T, a *archive.Archive, org string) delta.State {
 	t.Helper()
-	root := filepath.Join(a.Store.(filestore.Store).Root, "archive", "org="+org)
-	names, err := os.ReadDir(filepath.Join(root, delta.LogDir))
+	ctx := context.Background()
+	root := "archive/org=" + org + "/"
+	paths, err := a.Store.List(ctx, root+delta.LogDir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	slices.Sort(paths) // names carry the version, zero-padded
 	var commits [][]byte
-	for _, n := range names { // sorted by name, which is by version
-		data, err := os.ReadFile(filepath.Join(root, delta.LogDir, n.Name()))
+	for _, p := range paths {
+		if _, ok := delta.ParseVersion(p); !ok {
+			continue
+		}
+		local, err := a.Store.Local(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(local)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -322,9 +333,13 @@ func deltaTable(t *testing.T, a *archive.Archive, org string) delta.State {
 	if err != nil {
 		t.Fatal(err)
 	}
+	present, err := a.Store.List(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for p := range st.Files {
-		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(p))); err != nil {
-			t.Fatalf("the table lists a file that is not there: %v", err)
+		if !slices.Contains(present, root+p) {
+			t.Fatalf("the table lists a file that is not there: %s", p)
 		}
 	}
 	return st
