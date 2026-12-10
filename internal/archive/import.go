@@ -122,6 +122,9 @@ func (a *Archive) Import(ctx context.Context, org, app, env string, r io.Reader)
 				return err
 			}
 		}
+		if err := a.syncOrgs(ctx, map[string]bool{org: true}, nil); err != nil {
+			return err
+		}
 		return a.snapshotCatalog(ctx)
 	})
 	if err != nil {

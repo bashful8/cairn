@@ -5,6 +5,7 @@ All notable changes follow [Conventional Commits](https://www.conventionalcommit
 ## Unreleased
 
 ### Added
+- `CAIRN_ARCHIVE_DELTA=true` keeps a Delta log next to the archive's Parquet parts, so Spark and other engines read each organization's archive as a table (ADR 0005); `cairn delta-sync` backfills or repairs it.
 - M0 platform skeleton: `cairn serve|migrate|version`, environment configuration, migration runner, `/healthz` and `/readyz`, integration test helpers.
 - Ingestion (`POST /v1/events`), JetStream worker, dead-letter stream, rate limits and trust levels.
 - Catalog with versioned schemas, typed views, organizations, keys, tokens and the admin API.

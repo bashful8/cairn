@@ -47,6 +47,13 @@ func TestParseOperatorCommands(t *testing.T) {
 	if err != nil || got.App != "shop" || got.Env != "prod" || got.Org != "default" || got.Arg != "f.ndjson" {
 		t.Fatalf("%+v %v", got, err)
 	}
+	got, err = Parse([]string{"delta-sync"})
+	if err != nil || got.Name != "delta-sync" || got.Org != "" { // no org: all of them
+		t.Fatalf("%+v %v", got, err)
+	}
+	if got, err = Parse([]string{"delta-sync", "--org=acme"}); err != nil || got.Org != "acme" {
+		t.Fatalf("%+v %v", got, err)
+	}
 	for _, in := range []string{"subject", "subject drop x", "dlq", "dlq drop", "query", "import f", "bench --rate=0 a.b.c", "export now"} {
 		if _, err := Parse(strings.Fields(in)); err == nil {
 			t.Errorf("Parse(%q): want error", in)

@@ -12,7 +12,7 @@ import (
 
 // Command is the parsed command line.
 type Command struct {
-	Name     string        // "serve" | "migrate" | "version" | "export" | "restore" | "status" | "query" | "import" | "subject" | "mcp" | "bench" | "push" | "pull" | "dlq"
+	Name     string        // "serve" | "migrate" | "version" | "export" | "restore" | "status" | "delta-sync" | "query" | "import" | "subject" | "mcp" | "bench" | "push" | "pull" | "dlq"
 	Mode     string        // serve only: "api" | "worker" | "admin" | "all" (default "all")
 	Org      string        // query, import, subject, mcp, push, pull (default "default")
 	App      string        // import
@@ -46,6 +46,8 @@ func Parse(args []string) (Command, error) {
 	case "query":
 		org()
 		positional = 1
+	case "delta-sync":
+		fs.StringVar(&cmd.Org, "org", "", "") // empty: every organization
 	case "mcp", "pull":
 		org()
 	case "push":
@@ -110,6 +112,7 @@ Commands:
   version                                 print version and commit
   export                                  archive complete days and prune the hot window now
   restore                                 rebuild an empty, migrated database from the archive
+  delta-sync [--org=o]                    bring the archive's Delta tables up to date (all orgs by default)
   status                                  print operational state
   query [--org=o] "SELECT … FROM all_events"
   import --app=a [--org=o --env=e] file.ndjson

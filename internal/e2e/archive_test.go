@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/bashful8/cairn/internal/adapters/filestore"
 	"github.com/bashful8/cairn/internal/archive"
 	"github.com/bashful8/cairn/internal/catalog"
+	"github.com/bashful8/cairn/internal/delta"
 	"github.com/bashful8/cairn/internal/mcpserver"
 	"github.com/bashful8/cairn/internal/platform/app"
 )
@@ -296,5 +299,119 @@ func TestMCPDiscoversAndOnlyDrafts(t *testing.T) {
 	got, bad := call("query", map[string]any{"sql": everything})
 	if bad || strings.Contains(got, "@x.test") {
 		t.Fatalf("query must mask PII: %s", got)
+	}
+}
+
+// deltaTable replays the Delta log of an organization straight from the store's directory.
+func deltaTable(t *testing.T, a *archive.Archive, org string) delta.State {
+	t.Helper()
+	root := filepath.Join(a.Store.(filestore.Store).Root, "archive", "org="+org)
+	names, err := os.ReadDir(filepath.Join(root, delta.LogDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var commits [][]byte
+	for _, n := range names { // sorted by name, which is by version
+		data, err := os.ReadFile(filepath.Join(root, delta.LogDir, n.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		commits = append(commits, data)
+	}
+	st, err := delta.Replay(commits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for p := range st.Files {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(p))); err != nil {
+			t.Fatalf("the table lists a file that is not there: %v", err)
+		}
+	}
+	return st
+}
+
+// sameAsManifests fails unless the table lists exactly the parts the manifests do, with their row counts.
+func sameAsManifests(t *testing.T, a *archive.Archive) delta.State {
+	t.Helper()
+	st := deltaTable(t, a, "default")
+	ms, err := a.Manifests(context.Background(), "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) != len(st.Files) {
+		t.Fatalf("%d manifests, %d files in the table: %+v", len(ms), len(st.Files), st.Files)
+	}
+	for _, m := range ms {
+		f, ok := st.Files[strings.TrimPrefix(m.Path, "archive/org=default/")]
+		if !ok || f.Rows != m.Rows {
+			t.Fatalf("part %s: %+v", m.Path, f)
+		}
+	}
+	return st
+}
+
+// Verifies: R-ARC-04
+func TestDeltaTableTracksExportImportAndPurge(t *testing.T) {
+	_, a := seed(t)
+	a.Delta = true
+	ctx := context.Background()
+
+	a.Now = tomorrow
+	if _, err := a.Export(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st := sameAsManifests(t, a)
+	if st.Version != 0 || len(st.Files) != 1 {
+		t.Fatalf("after export: %+v", st)
+	}
+	if n, err := a.Export(ctx); err != nil || n != 0 || deltaTable(t, a, "default").Version != 0 {
+		t.Fatalf("an export that did nothing wrote to the log: %d %v", n, err)
+	}
+
+	line := `{"code":"sales.order.placed","event_id":%q,"occurred_at":"2020-03-04T05:06:07Z","payload":{"total":1}}` + "\n"
+	if _, err := a.Import(ctx, "default", "shop", "prod", strings.NewReader(fmt.Sprintf(line, uuid.New()))); err != nil {
+		t.Fatal(err)
+	}
+	if st := sameAsManifests(t, a); st.Version != 1 || len(st.Files) != 2 {
+		t.Fatalf("after import: %+v", st)
+	}
+
+	// The erased part leaves the table in the same entry that adds its replacement.
+	before := deltaTable(t, a, "default").Files
+	if _, err := a.SubjectPurge(ctx, "default", "u1"); err != nil {
+		t.Fatal(err)
+	}
+	st = sameAsManifests(t, a)
+	if st.Version != 2 || len(st.Files) != 2 {
+		t.Fatalf("after purge: %+v", st)
+	}
+	changed := 0
+	for p := range before {
+		if _, ok := st.Files[p]; !ok {
+			changed++
+		}
+	}
+	if changed != 1 {
+		t.Fatalf("purge replaced %d parts, want 1", changed)
+	}
+
+	// Retention removes parts from the table before the files go.
+	a.Now = func() time.Time { return time.Now().Add(100 * 24 * time.Hour) }
+	if _, parts, err := a.Prune(ctx, 0, 90*24*time.Hour); err != nil || parts == 0 {
+		t.Fatalf("retention: %d %v", parts, err)
+	}
+	sameAsManifests(t, a)
+}
+
+// Without the flag the archive is what it was: no log.
+func TestNoDeltaLogByDefault(t *testing.T) {
+	_, a := seed(t)
+	a.Now = tomorrow
+	if _, err := a.Export(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	root := a.Store.(filestore.Store).Root
+	if _, err := os.Stat(filepath.Join(root, "archive", "org=default", delta.LogDir)); !os.IsNotExist(err) {
+		t.Fatalf("a Delta log was written without CAIRN_ARCHIVE_DELTA: %v", err)
 	}
 }

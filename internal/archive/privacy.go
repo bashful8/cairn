@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/bashful8/cairn/internal/delta"
 	"github.com/bashful8/cairn/internal/domain"
 )
 
@@ -146,6 +148,9 @@ func (a *Archive) SubjectPurge(ctx context.Context, org, subject string) (remove
 		if err != nil {
 			return err
 		}
+		// Rewritten parts are written first; the Delta log swaps old for new in one entry; only then
+		// are the old parts deleted.
+		stale := map[string]bool{}
 		for _, m := range manifests {
 			events, err := a.readPart(ctx, m)
 			if err != nil {
@@ -162,13 +167,19 @@ func (a *Archive) SubjectPurge(ctx context.Context, org, subject string) (remove
 					return err
 				}
 			}
-			if err := a.removePart(ctx, m.Path); err != nil {
-				return err
-			}
+			stale[m.Path] = true
 			removed += total - len(kept)
 		}
+		// Erasure comes first: if the log cannot be updated the data is deleted anyway, and the
+		// sync is retried (CatchUpDelta).
+		syncErr := a.syncOrgs(ctx, map[string]bool{org: true}, stale)
+		for _, p := range slices.Sorted(maps.Keys(stale)) {
+			if err := a.removePart(ctx, p); err != nil {
+				return errors.Join(err, syncErr)
+			}
+		}
 		// Drop any unlisted leftovers of this org (a crash between part and manifest).
-		return a.removeOrphans(ctx, org)
+		return errors.Join(a.removeOrphans(ctx, org), syncErr)
 	})
 	return removed, err
 }
@@ -183,7 +194,7 @@ func (a *Archive) removeOrphans(ctx context.Context, org string) error {
 		return err
 	}
 	for _, p := range parts {
-		if strings.HasSuffix(p, ".parquet") && !slices.Contains(manifests, manifestPath(p)) {
+		if strings.HasSuffix(p, ".parquet") && !strings.Contains(p, "/"+delta.LogDir) && !slices.Contains(manifests, manifestPath(p)) {
 			if err := a.Store.Delete(ctx, p); err != nil {
 				return err
 			}

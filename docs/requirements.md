@@ -18,6 +18,7 @@ Each requirement is verified by automated tests (`T:`, tests carry `// Verifies:
 | R-SEC-02 | Trust level recorded per event; min trust enforced | T: HMAC/delegated tests | M7 |
 | R-ARC-01 | Every event ends up in Parquet; archive is self-describing | T: export + manifest tests | M4 |
 | R-ARC-02 | Postgres can be fully rebuilt from the archive | T: e2e restore; E: operator | M4 |
+| R-ARC-04 | The archive can be read as a Delta table (Spark, delta-rs, DuckDB) and always lists exactly the complete parts, also during erasure and retention | T: Delta log tests, e2e export/import/purge/prune; independent reader (delta-rs) | M4 |
 | R-ARC-03 | Retention ceiling configurable; default keeps forever | T: prune tests | M4 |
 | R-QRY-01 | One query sees hot and cold data without duplicates | T: before/after export equality | M5 |
 | R-MCP-01 | An agent discovers existing events before proposing new ones | E: MCP agent | M6 |

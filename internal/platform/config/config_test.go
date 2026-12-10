@@ -30,7 +30,7 @@ func TestLoadOverrides(t *testing.T) {
 		"CAIRN_HTTP_ADDR": ":9", "CAIRN_PG_URL": "pg", "CAIRN_NATS_URL": "nats",
 		"CAIRN_TENANCY": "multi", "CAIRN_LOG_LEVEL": "debug", "HOT_WINDOW": "7d",
 		"ARCHIVE_TARGET": "s3://bucket", "ARCHIVE_RETENTION": "5y",
-		"CAIRN_ARCHIVE_ALLOW_LOCAL": "true", "CAIRN_DEFAULT_MIN_TRUST": "signed",
+		"CAIRN_ARCHIVE_ALLOW_LOCAL": "true", "CAIRN_DEFAULT_MIN_TRUST": "signed", "CAIRN_ARCHIVE_DELTA": "true",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +38,7 @@ func TestLoadOverrides(t *testing.T) {
 	want := Config{
 		HTTPAddr: ":9", PostgresURL: "pg", NATSURL: "nats", Tenancy: "multi", LogLevel: "debug",
 		HotWindow: 7 * day, ArchiveTarget: "s3://bucket", ArchiveRetention: 5 * year,
-		ArchiveAllowLocal: true, DefaultMinTrust: "signed",
+		ArchiveAllowLocal: true, ArchiveDelta: true, DefaultMinTrust: "signed",
 		StreamMaxBytes: 1 << 30, RateLimitKey: 5000, RateLimitIP: 100,
 	}
 	if got != want {
@@ -50,7 +50,7 @@ func TestLoadReportsAllProblems(t *testing.T) {
 	_, err := Load(env(map[string]string{
 		"CAIRN_TENANCY": "x", "CAIRN_LOG_LEVEL": "x", "HOT_WINDOW": "6d",
 		"ARCHIVE_TARGET": "http://x", "ARCHIVE_RETENTION": "-1d",
-		"CAIRN_ARCHIVE_ALLOW_LOCAL": "x", "CAIRN_DEFAULT_MIN_TRUST": "x",
+		"CAIRN_ARCHIVE_ALLOW_LOCAL": "x", "CAIRN_DEFAULT_MIN_TRUST": "x", "CAIRN_ARCHIVE_DELTA": "x",
 	}))
 	if err == nil {
 		t.Fatal("want error")
@@ -58,7 +58,7 @@ func TestLoadReportsAllProblems(t *testing.T) {
 	names := []string{
 		"CAIRN_PG_URL", "CAIRN_NATS_URL", "CAIRN_TENANCY", "CAIRN_LOG_LEVEL",
 		"CAIRN_DEFAULT_MIN_TRUST", "HOT_WINDOW", "ARCHIVE_RETENTION", "ARCHIVE_TARGET",
-		"CAIRN_ARCHIVE_ALLOW_LOCAL",
+		"CAIRN_ARCHIVE_ALLOW_LOCAL", "CAIRN_ARCHIVE_DELTA",
 	}
 	lines := strings.Split(err.Error(), "\n")
 	if len(lines) != len(names) {

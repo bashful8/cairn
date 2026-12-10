@@ -28,6 +28,7 @@ type Config struct {
     ArchiveTarget     string        // ARCHIVE_TARGET: "" | file://... | s3://...
     ArchiveRetention  time.Duration // ARCHIVE_RETENTION, default 0 = keep forever; if set, ≥ HotWindow
     ArchiveAllowLocal bool          // CAIRN_ARCHIVE_ALLOW_LOCAL, default false
+    ArchiveDelta      bool          // CAIRN_ARCHIVE_DELTA, default false: keep a Delta log so Spark reads the archive as a table
     DefaultMinTrust   string        // CAIRN_DEFAULT_MIN_TRUST: public (default)|delegated|signed
 }
 // Load reads configuration through getenv (os.Getenv in production) and validates it.

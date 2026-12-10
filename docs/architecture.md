@@ -10,6 +10,7 @@ Ingest events of any type from many applications **reliably** and store them **c
 clients (SDK TS/Kotlin/Swift, backends, curl) → Caddy → Ingest API
   → JetStream EVENTS (events.<org>.<app>, one message per request batch) → Worker → Postgres (hot window)
   → daily export (DuckDB) → Parquet archive (complete record) ← Query (DuckDB)
+                                  └→ Delta log (optional) ← Spark, delta-rs, DuckDB `delta_scan`
 Admin API / CLI / MCP → catalog (Postgres) → NOTIFY → API in-memory cache
 ```
 
@@ -32,6 +33,7 @@ Batch dedup (API) → JetStream dedup window (~10 min) → Postgres PK `(event_i
 - Event row: envelope columns + `context jsonb` + `payload jsonb` + `trust`.
 - RLS by `org_id` (`SET app.org_id`). `CAIRN_TENANCY=single` (default org `default`) or `multi`.
 - Parquet: `archive/org=/received_date=/app=/part-*.parquet`, fixed schema (envelope + JSON strings), sorted `(event_code, occurred_at)`, ZSTD; `_catalog/` snapshots and `_manifest/` (written last). Imports under `org=/imports/occurred_month=/`.
+- Delta (`CAIRN_ARCHIVE_DELTA=true`, ADR 0005): `archive/org=<org>/_delta_log/` lists the parts in place, so each org's archive is a Delta table. Reconciled to the manifests (truth) under the maintenance lock; a purge swaps old for new parts in one commit before deleting the old files.
 - `HOT_WINDOW` (default 90d) in Postgres; `ARCHIVE_RETENTION` ceiling for Parquet (default none). Postgres is rebuildable (`cairn restore`).
 
 ## Catalog

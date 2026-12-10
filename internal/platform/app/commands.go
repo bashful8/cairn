@@ -42,6 +42,12 @@ func Run(ctx context.Context, cfg config.Config, cmd cli.Command, stdout io.Writ
 	switch cmd.Name {
 	case "export":
 		return Maintain(ctx, a, cfg, log)
+	case "delta-sync":
+		n, err := a.SyncDelta(ctx, cmd.Org)
+		if err == nil {
+			log.Info("delta sync", "tables_changed", n)
+		}
+		return err
 	case "restore":
 		if a.Store == nil {
 			return errors.New("ARCHIVE_TARGET is not set")

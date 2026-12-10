@@ -79,6 +79,24 @@ try await cairn.track("sales.order.placed", fields: ["payload": ["total": 42]])
 let report = await cairn.flush()
 ```
 
+## Analyze with Spark (Delta)
+
+`CAIRN_ARCHIVE_DELTA=true` makes each organization's archive a Delta table, listing the Parquet parts where they
+are (no copy). Cairn is its only writer: keep your own derived tables elsewhere. For an archive that predates the
+flag, run `cairn delta-sync` once; it also repairs a log that fell behind.
+
+```python
+# Spark 3.4+ with delta-spark 2.4+ (the timestamps are timestamp_ntz, UTC)
+events = spark.read.format("delta").load("s3a://bucket/prefix/archive/org=default")
+events = events.dropDuplicates(["app_id", "event_id"])   # an event can appear twice after a crash
+events.where("event_code = 'sales.order.placed' AND occurred_at >= '2026-12-01'") \
+      .selectExpr("get_json_object(payload, '$.total') as total").show()
+```
+
+The log is checked against delta-rs; the Spark and DuckDB (`delta_scan`) snippets are expected to work but have not
+been run yet. `payload` and `context` are JSON strings. Reading the files directly bypasses PII masking: whoever can read the prefix is an admin.
+Details and limits (erasure, time travel, no checkpoints yet): `docs/adr/0005-delta-table-over-the-archive.md`.
+
 ## Event fields
 
 Only `code` is required. Optional: `payload`, `context`, `event_id` (UUID), `occurred_at`, `sent_at`,
@@ -134,7 +152,7 @@ A new schema version of an active event applies immediately; the response says i
 
 ## Operate
 
-`cairn status | export | restore | query | import | subject export|purge | mcp | bench` (`cairn` with no
+`cairn status | export | restore | delta-sync | query | import | subject export|purge | mcp | bench` (`cairn` with no
 arguments prints usage). SDKs: `sdk/typescript`, `sdk/kotlin`, `sdk/swift`.
 
 **Health.** `/healthz` (process up) and `/readyz` (Postgres and NATS reachable) need no token; they do not show a

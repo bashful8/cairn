@@ -44,7 +44,7 @@ func closeArchive(a *archive.Archive, log *slog.Logger) {
 
 // newArchive builds the archive service; Store is nil when ARCHIVE_TARGET is empty.
 func newArchive(cfg config.Config, pool *pgxpool.Pool) (*archive.Archive, error) {
-	a := &archive.Archive{Pool: pool, Codec: duck.Codec{}}
+	a := &archive.Archive{Pool: pool, Codec: duck.Codec{}, Delta: cfg.ArchiveDelta}
 	switch {
 	case cfg.ArchiveTarget == "":
 	case strings.HasPrefix(cfg.ArchiveTarget, "file://"):
@@ -87,6 +87,9 @@ func Maintain(ctx context.Context, a *archive.Archive, cfg config.Config, log *s
 		return fmt.Errorf("prune: %w", err)
 	}
 	log.Info("maintenance", "exported", exported, "pruned_rows", rows, "pruned_parts", parts)
+	if err := a.CatchUpDelta(ctx); err != nil {
+		return fmt.Errorf("delta: %w", err)
+	}
 	return nil
 }
 

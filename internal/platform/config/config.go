@@ -23,6 +23,7 @@ type Config struct {
 	ArchiveTarget     string        // ARCHIVE_TARGET: "" | file://... | s3://...
 	ArchiveRetention  time.Duration // ARCHIVE_RETENTION, default 0 = keep forever; if set, ≥ HotWindow
 	ArchiveAllowLocal bool          // CAIRN_ARCHIVE_ALLOW_LOCAL, default false
+	ArchiveDelta      bool          // CAIRN_ARCHIVE_DELTA, default false: keep a Delta log so Spark reads the archive as a table
 	DefaultMinTrust   string        // CAIRN_DEFAULT_MIN_TRUST: public (default)|delegated|signed
 	AdminTokenHash    string        // CAIRN_ADMIN_TOKEN_HASH: sha256 hex of the admin token; empty disables it
 	StreamMaxBytes    int64         // CAIRN_STREAM_MAX_BYTES, default 1 GiB; a full stream returns 503
@@ -122,6 +123,14 @@ func Load(getenv func(string) string) (Config, error) {
 			fail("CAIRN_ARCHIVE_ALLOW_LOCAL", "invalid boolean %q", v)
 		}
 		c.ArchiveAllowLocal = b
+	}
+
+	if v := getenv("CAIRN_ARCHIVE_DELTA"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			fail("CAIRN_ARCHIVE_DELTA", "invalid boolean %q", v)
+		}
+		c.ArchiveDelta = b
 	}
 
 	number := func(name string, def, min int64) int64 {

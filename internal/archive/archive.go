@@ -13,11 +13,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/bashful8/cairn/internal/delta"
 	"github.com/bashful8/cairn/internal/domain"
 	"github.com/bashful8/cairn/internal/ports"
 )
@@ -37,6 +39,12 @@ type Archive struct {
 	Now   func() time.Time
 	// Dead holds events that could not be stored; subject requests cover them. Nil when there is no broker.
 	Dead ports.DeadLetterStore
+	// Delta keeps a Delta log next to the parts, so that Spark and other engines read the archive as a table.
+	Delta bool
+
+	deltaMu       sync.Mutex
+	deltaPending  map[string]bool // organizations whose last sync failed
+	deltaCaughtUp bool
 }
 
 func (a *Archive) now() time.Time {
@@ -54,6 +62,9 @@ type Manifest struct {
 	Day    string `json:"day"` // received date, or occurred month for imports
 	Rows   int    `json:"rows"`
 	SHA256 string `json:"sha256"`
+	// Bytes and Stats feed the Delta log; parts written before it was added have neither.
+	Bytes int64        `json:"bytes,omitempty"`
+	Stats *delta.Stats `json:"stats,omitempty"`
 }
 
 // locked serialises export, prune, erasure and restore across processes.
@@ -101,7 +112,10 @@ func Hot(ctx context.Context, pool *pgxpool.Pool, where string, args ...any) ([]
 // rows are marked only after their manifest exists, and a part's name derives from its content.
 // Late arrivals simply form another part.
 func (a *Archive) Export(ctx context.Context) (exported int, err error) {
-	err = a.locked(ctx, func() error {
+	touched := map[string]bool{}
+	err = a.locked(ctx, func() (err error) {
+		// Even a failed export leaves parts behind that the Delta log should list.
+		defer func() { err = errors.Join(err, a.syncOrgs(ctx, touched, nil)) }()
 		if err := a.snapshotCatalog(ctx); err != nil {
 			return fmt.Errorf("catalog snapshot: %w", err)
 		}
@@ -132,6 +146,7 @@ func (a *Archive) Export(ctx context.Context) (exported int, err error) {
 			if _, err := a.writePart(ctx, dir, Manifest{Org: org, App: app, Day: d}, events); err != nil {
 				return err
 			}
+			touched[org] = true
 			if err := a.mark(ctx, events); err != nil {
 				return err
 			}
@@ -220,6 +235,11 @@ func (a *Archive) writePart(ctx context.Context, dir string, m Manifest, events 
 	if m.SHA256, err = fileSum(local); err != nil {
 		return m, err
 	}
+	fi, err := os.Stat(local)
+	if err != nil {
+		return m, err
+	}
+	m.Bytes, m.Stats = fi.Size(), statsOf(events)
 	if err := a.Store.Put(ctx, m.Path, local); err != nil {
 		return m, err
 	}
@@ -231,6 +251,35 @@ func (a *Archive) writePart(ctx context.Context, dir string, m Manifest, events 
 		return m, err
 	}
 	return m, a.index(ctx, m)
+}
+
+// statsOf summarises events for the Delta log, at the precision the archive stores them.
+func statsOf(events []*domain.Event) *delta.Stats {
+	if len(events) == 0 {
+		return nil
+	}
+	st := &delta.Stats{MinCode: events[0].Code, MaxCode: events[0].Code,
+		MinOccurred: events[0].OccurredAt, MaxOccurred: events[0].OccurredAt,
+		MinReceived: events[0].ReceivedAt, MaxReceived: events[0].ReceivedAt}
+	for _, e := range events[1:] {
+		st.MinCode, st.MaxCode = min(st.MinCode, e.Code), max(st.MaxCode, e.Code)
+		if e.OccurredAt.Before(st.MinOccurred) {
+			st.MinOccurred = e.OccurredAt
+		}
+		if e.OccurredAt.After(st.MaxOccurred) {
+			st.MaxOccurred = e.OccurredAt
+		}
+		if e.ReceivedAt.Before(st.MinReceived) {
+			st.MinReceived = e.ReceivedAt
+		}
+		if e.ReceivedAt.After(st.MaxReceived) {
+			st.MaxReceived = e.ReceivedAt
+		}
+	}
+	for _, t := range []*time.Time{&st.MinOccurred, &st.MaxOccurred, &st.MinReceived, &st.MaxReceived} {
+		*t = t.UTC().Truncate(time.Microsecond)
+	}
+	return st
 }
 
 func (a *Archive) index(ctx context.Context, m Manifest) error {
@@ -323,13 +372,20 @@ func (a *Archive) Prune(ctx context.Context, hot, retention time.Duration) (rows
 		if err != nil {
 			return err
 		}
+		// Readers stop seeing the parts before they are deleted. A failed sync must not keep expired
+		// data, so deletion goes on and the sync is retried (CatchUpDelta).
+		gone, orgs := map[string]bool{}, map[string]bool{}
+		for _, p := range old {
+			gone[p], orgs[orgOf(p)] = true, true
+		}
+		syncErr := a.syncOrgs(ctx, orgs, gone)
 		for _, p := range old {
 			if err := a.removePart(ctx, p); err != nil {
-				return err
+				return errors.Join(err, syncErr)
 			}
 			parts++
 		}
-		return nil
+		return syncErr
 	})
 	return rows, parts, err
 }
