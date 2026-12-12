@@ -39,12 +39,15 @@ type Archive struct {
 	Now   func() time.Time
 	// Dead holds events that could not be stored; subject requests cover them. Nil when there is no broker.
 	Dead ports.DeadLetterStore
+	// HotLimit overrides MaxHot (tests).
+	HotLimit int
 	// Delta keeps a Delta log next to the parts, so that Spark and other engines read the archive as a table.
 	Delta bool
 
 	deltaMu       sync.Mutex
 	deltaPending  map[string]bool // organizations whose last sync failed
 	deltaCaughtUp bool
+	deltaStates   map[string]delta.State // last log state read or written, by organization
 }
 
 func (a *Archive) now() time.Time {

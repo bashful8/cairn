@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"github.com/bashful8/cairn/internal/archive"
 	"github.com/bashful8/cairn/internal/catalog"
 	"github.com/bashful8/cairn/internal/delta"
+	"github.com/bashful8/cairn/internal/domain"
 	"github.com/bashful8/cairn/internal/mcpserver"
 	"github.com/bashful8/cairn/internal/platform/app"
 )
@@ -382,6 +384,23 @@ func TestDeltaTableTracksExportImportAndPurge(t *testing.T) {
 	if n, err := a.Export(ctx); err != nil || n != 0 || deltaTable(t, a, "default").Version != 0 {
 		t.Fatalf("an export that did nothing wrote to the log: %d %v", n, err)
 	}
+	ds, err := a.DeltaStatus(ctx)
+	if got := ds["default"]; err != nil || got.Version != 0 || got.Files != 1 || !got.InSync() {
+		t.Fatalf("status of a synced table: %+v %v", ds, err)
+	}
+	// A manifest the log does not list (a crashed sync) shows up as out of sync, and delta-sync repairs it.
+	if err := a.Store.Delete(ctx, "archive/org=default/_delta_log/"+fmt.Sprintf("%020d.json", 0)); err != nil {
+		t.Fatal(err)
+	}
+	if ds, err = a.DeltaStatus(ctx); err != nil || ds["default"].Version != -1 || ds["default"].InSync() {
+		t.Fatalf("status of a missing log: %+v %v", ds, err)
+	}
+	if n, err := a.SyncDelta(ctx, ""); err != nil || n != 1 {
+		t.Fatalf("repair: %d %v", n, err)
+	}
+	if ds, err = a.DeltaStatus(ctx); err != nil || !ds["default"].InSync() {
+		t.Fatalf("status after repair: %+v %v", ds, err)
+	}
 
 	line := `{"code":"sales.order.placed","event_id":%q,"occurred_at":"2020-03-04T05:06:07Z","payload":{"total":1}}` + "\n"
 	if _, err := a.Import(ctx, "default", "shop", "prod", strings.NewReader(fmt.Sprintf(line, uuid.New()))); err != nil {
@@ -428,5 +447,23 @@ func TestNoDeltaLogByDefault(t *testing.T) {
 	root := a.Store.(filestore.Store).Root
 	if _, err := os.Stat(filepath.Join(root, "archive", "org=default", delta.LogDir)); !os.IsNotExist(err) {
 		t.Fatalf("a Delta log was written without CAIRN_ARCHIVE_DELTA: %v", err)
+	}
+}
+
+// A query refuses an oversized hot set before reading it, and says what to do about it.
+func TestQueryRefusesTooManyUnexportedEvents(t *testing.T) {
+	_, a := seed(t)
+	ctx := context.Background()
+	if _, err := a.Query(ctx, "default", "SELECT count(*) FROM all_events", false); err != nil {
+		t.Fatal(err)
+	}
+	a.HotLimit = 1
+	_, err := a.Query(ctx, "default", "SELECT count(*) FROM all_events", false)
+	if err == nil || !strings.Contains(err.Error(), "more than 1 events are not exported") ||
+		!strings.Contains(err.Error(), "midnight UTC") {
+		t.Fatalf("got %v", err)
+	}
+	if !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("not reported as the caller's problem: %v", err)
 	}
 }

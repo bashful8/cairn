@@ -2,6 +2,7 @@ package archive
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -15,9 +16,16 @@ const (
 	QueryTimeout = 30 * time.Second
 	// MaxRows bounds one result.
 	MaxRows = 10_000
-	// maxHot bounds the not-yet-exported rows loaded into memory for one query.
-	maxHot = 1_000_000
+	// MaxHot bounds the not-yet-exported rows loaded into memory for one query.
+	MaxHot = 1_000_000
 )
+
+func (a *Archive) maxHot() int {
+	if a.HotLimit > 0 {
+		return a.HotLimit
+	}
+	return MaxHot
+}
 
 // Query runs read-only SQL over all_events of one organization: archive plus not-yet-exported rows.
 // maskPII removes attributes flagged pii (for non-admin callers).
@@ -28,12 +36,22 @@ func (a *Archive) Query(ctx context.Context, org, query string, maskPII bool) (d
 	var none duck.Result
 
 	// Hot first, then the manifests: an export in between yields a duplicate (removed), never a gap.
-	hot, err := Hot(ctx, a.Pool, "WHERE o.slug=$1 AND e.archived_at IS NULL LIMIT $2", org, maxHot+1)
+	// Counting first refuses a huge hot set before it is read into memory.
+	var n int
+	if err := a.Pool.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM events.events e
+		JOIN catalog.organizations o ON o.id=e.org_id WHERE o.slug=$1 AND e.archived_at IS NULL LIMIT $2) x`,
+		org, a.maxHot()+1).Scan(&n); err != nil {
+		return none, err
+	}
+	if n > a.maxHot() {
+		return none, tooMuchHot(a.maxHot(), a.Store != nil)
+	}
+	hot, err := Hot(ctx, a.Pool, "WHERE o.slug=$1 AND e.archived_at IS NULL LIMIT $2", org, a.maxHot()+1)
 	if err != nil {
 		return none, err
 	}
-	if len(hot) > maxHot {
-		return none, errTooMuchHot
+	if len(hot) > a.maxHot() {
+		return none, tooMuchHot(a.maxHot(), a.Store != nil)
 	}
 	src.Hot = hot
 	if a.Store != nil {
@@ -77,7 +95,15 @@ func (a *Archive) Query(ctx context.Context, org, query string, maskPII bool) (d
 	return duck.Query(ctx, src, query, MaxRows)
 }
 
-var errTooMuchHot = errorf("more than 1,000,000 events are not exported yet; configure ARCHIVE_TARGET or run `cairn export`")
+// tooMuchHot says what to do: only complete UTC days are exported, so today's events cannot be moved out.
+func tooMuchHot(limit int, archived bool) error {
+	how := "set ARCHIVE_TARGET and run `cairn export`"
+	if archived {
+		how = "run `cairn export` (the hourly job may be failing: see `cairn status`)"
+	}
+	return errorf(fmt.Sprintf("more than %d events are not exported yet, which is more than one query can load: %s. "+
+		"Only complete UTC days are exported, so events received today become queryable again after midnight UTC", limit, how))
+}
 
 type constError string
 

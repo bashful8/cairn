@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -52,7 +53,8 @@ func (a *Archive) archiveOrgs(ctx context.Context) ([]string, error) {
 	return slices.Sorted(maps.Keys(set)), nil
 }
 
-// loadDelta replays the organization's log.
+// loadDelta replays the organization's log. Commits never change, so a state kept from an earlier call is
+// extended with the commits written since instead of reading the whole log again.
 func (a *Archive) loadDelta(ctx context.Context, org string) (delta.State, error) {
 	root := tableRoot(org)
 	paths, err := a.Store.List(ctx, root+delta.LogDir)
@@ -66,28 +68,52 @@ func (a *Archive) loadDelta(ctx context.Context, org string) (delta.State, error
 		}
 	}
 	slices.Sort(versions)
-	commits := make([][]byte, len(versions))
 	for i, v := range versions {
 		if v != int64(i) {
 			return delta.State{}, fmt.Errorf("delta log of %s: version %d is missing or the log was compacted", org, i)
 		}
-		if commits[i], err = a.readBytes(ctx, root+delta.CommitPath(v)); err != nil {
+	}
+	a.deltaMu.Lock()
+	st, ok := a.deltaStates[org]
+	a.deltaMu.Unlock()
+	if !ok || st.Version >= int64(len(versions)) { // nothing kept, or the log is shorter than what was kept
+		st = delta.State{Version: -1}
+	}
+	var commits [][]byte
+	for v := st.Version + 1; v < int64(len(versions)); v++ {
+		data, err := a.readBytes(ctx, root+delta.CommitPath(v))
+		if err != nil {
 			return delta.State{}, err
 		}
+		commits = append(commits, data)
 	}
-	return delta.Replay(commits)
+	if st, err = delta.Extend(st, commits...); err != nil {
+		return delta.State{}, err
+	}
+	a.keepDelta(org, st)
+	return st, nil
+}
+
+func (a *Archive) keepDelta(org string, st delta.State) {
+	a.deltaMu.Lock()
+	defer a.deltaMu.Unlock()
+	if a.deltaStates == nil {
+		a.deltaStates = map[string]delta.State{}
+	}
+	a.deltaStates[org] = st
 }
 
 // syncDelta makes the organization's log list the parts of its manifests, except those in skip
-// (parts about to be deleted, which readers must stop seeing first). It reports whether it committed.
-func (a *Archive) syncDelta(ctx context.Context, org string, skip map[string]bool) (bool, error) {
+// (parts about to be deleted, which readers must stop seeing first). It returns the table as it is now
+// and whether it committed.
+func (a *Archive) syncDelta(ctx context.Context, org string, skip map[string]bool) (delta.State, bool, error) {
 	st, err := a.loadDelta(ctx, org)
 	if err != nil {
-		return false, err
+		return st, false, err
 	}
 	manifests, err := a.Store.List(ctx, manifestDir+"archive/org="+org+"/")
 	if err != nil {
-		return false, err
+		return st, false, err
 	}
 	root := tableRoot(org)
 	var want []delta.File
@@ -103,15 +129,74 @@ func (a *Archive) syncDelta(ctx context.Context, org string, skip map[string]boo
 		}
 		f, err := a.deltaFile(ctx, mp, rel)
 		if err != nil {
-			return false, err
+			return st, false, err
 		}
 		want = append(want, f)
 	}
 	data, changed, err := delta.Commit(st, uuid.NewSHA1(uuid.NameSpaceURL, []byte("cairn/archive/"+org)).String(), want, a.now())
 	if err != nil || !changed {
-		return false, err
+		return st, false, err
 	}
-	return true, a.putBytes(ctx, root+delta.CommitPath(st.Version+1), data)
+	if err := a.putBytes(ctx, root+delta.CommitPath(st.Version+1), data); err != nil {
+		return st, false, err
+	}
+	next, err := delta.Extend(st, data)
+	if err != nil {
+		return st, true, err
+	}
+	a.keepDelta(org, next)
+	return next, true, nil
+}
+
+// checkpointer writes the Parquet file of a checkpoint; DuckDB does, and a build without it has no archive.
+type checkpointer interface {
+	Checkpoint(ctx context.Context, local string, actions []byte) error
+}
+
+// lastCheckpoint is the version of the organization's latest checkpoint, or -1.
+func (a *Archive) lastCheckpoint(ctx context.Context, org string) (int64, error) {
+	p := tableRoot(org) + delta.LastCheckpointPath
+	found, err := a.Store.List(ctx, p)
+	if err != nil || !slices.Contains(found, p) {
+		return -1, err
+	}
+	data, err := a.readBytes(ctx, p)
+	if err != nil {
+		return -1, err
+	}
+	return delta.ParseLastCheckpoint(data)
+}
+
+// checkpointIfDue writes a checkpoint of st when CheckpointEvery commits have passed since the last one.
+// The log is complete without it, so a failure costs readers speed only; a later sync tries again.
+func (a *Archive) checkpointIfDue(ctx context.Context, org string, st delta.State) error {
+	cp, ok := a.Codec.(checkpointer)
+	if !ok || st.Version < delta.CheckpointEvery-1 {
+		return nil
+	}
+	last, err := a.lastCheckpoint(ctx, org)
+	if err != nil || st.Version-last < delta.CheckpointEvery {
+		return err
+	}
+	actions, n, err := delta.CheckpointActions(st)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp("", "cairn-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	local := filepath.Join(tmp, "checkpoint.parquet")
+	if err := cp.Checkpoint(ctx, local, actions); err != nil {
+		return err
+	}
+	root := tableRoot(org)
+	if err := a.Store.Put(ctx, root+delta.CheckpointPath(st.Version), local); err != nil {
+		return err
+	}
+	// The pointer comes last: until it moves, readers use the previous checkpoint.
+	return a.putBytes(ctx, root+delta.LastCheckpointPath, delta.LastCheckpoint(st.Version, n))
 }
 
 // deltaFile describes a part from its manifest. Parts written before the manifests carried sizes are measured.
@@ -138,6 +223,8 @@ func (a *Archive) deltaFile(ctx context.Context, manifest, rel string) (delta.Fi
 	return delta.File{Path: rel, Size: m.Bytes, Rows: m.Rows, Stats: m.Stats}, nil
 }
 
+var errCheckpoint = errors.New("checkpoint failed")
+
 // syncOrgs brings the logs of orgs up to date after an operation changed the archive. A failure is
 // remembered so that CatchUpDelta retries it. Without CAIRN_ARCHIVE_DELTA it does nothing.
 func (a *Archive) syncOrgs(ctx context.Context, orgs map[string]bool, skip map[string]bool) error {
@@ -146,14 +233,19 @@ func (a *Archive) syncOrgs(ctx context.Context, orgs map[string]bool, skip map[s
 	}
 	var errs []error
 	for _, org := range slices.Sorted(maps.Keys(orgs)) {
-		if _, err := a.syncDelta(ctx, org, skip); err != nil {
+		st, _, err := a.syncDelta(ctx, org, skip)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("delta log of %s: %w", org, err))
+		} else if skip == nil && a.checkpointIfDue(ctx, org, st) != nil {
+			err = errCheckpoint // retried by CatchUpDelta; not an error of the operation that got us here
+		}
+		if err != nil {
 			a.deltaMu.Lock()
 			if a.deltaPending == nil {
 				a.deltaPending = map[string]bool{}
 			}
 			a.deltaPending[org] = true
 			a.deltaMu.Unlock()
-			errs = append(errs, fmt.Errorf("delta log of %s: %w", org, err))
 		}
 	}
 	return errors.Join(errs...)
@@ -177,12 +269,15 @@ func (a *Archive) SyncDelta(ctx context.Context, org string) (changed int, err e
 			}
 		}
 		for _, o := range orgs {
-			did, err := a.syncDelta(ctx, o, nil)
+			st, did, err := a.syncDelta(ctx, o, nil)
 			if err != nil {
 				return fmt.Errorf("delta log of %s: %w", o, err)
 			}
 			if did {
 				changed++
+			}
+			if err := a.checkpointIfDue(ctx, o, st); err != nil {
+				return fmt.Errorf("checkpoint of %s: %w", o, err)
 			}
 		}
 		return nil
@@ -213,7 +308,13 @@ func (a *Archive) CatchUpDelta(ctx context.Context) error {
 		}
 		var errs []error
 		for _, o := range orgs {
-			if _, err := a.syncDelta(ctx, o, nil); err != nil {
+			st, _, err := a.syncDelta(ctx, o, nil)
+			if err == nil {
+				if err = a.checkpointIfDue(ctx, o, st); err != nil {
+					err = fmt.Errorf("checkpoint: %w", err)
+				}
+			}
+			if err != nil {
 				errs = append(errs, fmt.Errorf("delta log of %s: %w", o, err))
 				continue
 			}
@@ -229,4 +330,46 @@ func (a *Archive) CatchUpDelta(ctx context.Context) error {
 		a.deltaMu.Unlock()
 	}
 	return err
+}
+
+// DeltaOrg is how far one organization's Delta log is from its manifests.
+type DeltaOrg struct {
+	Version int64 `json:"version"` // latest commit, -1 when there is no log
+	Files   int   `json:"files"`   // parts the log lists
+	Parts   int   `json:"parts"`   // parts the manifests describe
+	// Checkpoint is the version of the latest checkpoint, -1 if none yet (readers replay from the start).
+	Checkpoint int64 `json:"checkpoint"`
+}
+
+// InSync reports whether readers of the table see every part.
+func (d DeltaOrg) InSync() bool { return d.Files == d.Parts }
+
+// DeltaStatus reads each organization's log and manifests without changing them. It returns nil when
+// Delta tables are off. Parts are counted, not compared by name: a log that lists the right number of
+// parts is what an operator needs to know, and `delta-sync` repairs the rest.
+func (a *Archive) DeltaStatus(ctx context.Context) (map[string]DeltaOrg, error) {
+	if !a.Delta || a.Store == nil {
+		return nil, nil
+	}
+	orgs, err := a.archiveOrgs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]DeltaOrg, len(orgs))
+	for _, org := range orgs {
+		st, err := a.loadDelta(ctx, org)
+		if err != nil {
+			return nil, fmt.Errorf("delta log of %s: %w", org, err)
+		}
+		manifests, err := a.Store.List(ctx, manifestDir+"archive/org="+org+"/")
+		if err != nil {
+			return nil, err
+		}
+		cp, err := a.lastCheckpoint(ctx, org)
+		if err != nil {
+			return nil, fmt.Errorf("delta log of %s: %w", org, err)
+		}
+		out[org] = DeltaOrg{Version: st.Version, Files: len(st.Files), Parts: len(manifests), Checkpoint: cp}
+	}
+	return out, nil
 }

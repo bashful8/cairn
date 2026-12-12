@@ -23,5 +23,8 @@ func (Codec) Write(context.Context, string, []*domain.Event) error { return errU
 // Read fails.
 func (Codec) Read(context.Context, string) ([]*domain.Event, error) { return nil, errUnavailable }
 
+// Checkpoint fails.
+func (Codec) Checkpoint(context.Context, string, []byte) error { return errUnavailable }
+
 // Query fails.
 func Query(context.Context, Source, string, int) (Result, error) { return Result{}, errUnavailable }

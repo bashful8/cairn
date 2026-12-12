@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -234,4 +236,34 @@ func Query(ctx context.Context, src Source, query string, maxRows int) (res Resu
 		res.Rows = append(res.Rows, vals)
 	}
 	return res, rows.Err()
+}
+
+// checkpointColumns is the Delta checkpoint layout: one nullable struct per kind of action.
+const checkpointColumns = `{
+	txn: 'STRUCT(appId VARCHAR, version BIGINT, lastUpdated BIGINT)',
+	add: 'STRUCT(path VARCHAR, partitionValues MAP(VARCHAR, VARCHAR), size BIGINT, modificationTime BIGINT, dataChange BOOLEAN, stats VARCHAR, tags MAP(VARCHAR, VARCHAR))',
+	remove: 'STRUCT(path VARCHAR, deletionTimestamp BIGINT, dataChange BOOLEAN)',
+	metaData: 'STRUCT(id VARCHAR, name VARCHAR, description VARCHAR, format STRUCT(provider VARCHAR, options MAP(VARCHAR, VARCHAR)), schemaString VARCHAR, partitionColumns VARCHAR[], createdTime BIGINT, configuration MAP(VARCHAR, VARCHAR))',
+	protocol: 'STRUCT(minReaderVersion INTEGER, minWriterVersion INTEGER, readerFeatures VARCHAR[], writerFeatures VARCHAR[])'
+}`
+
+// Checkpoint writes the Parquet checkpoint that holds actions (one Delta action per line) to local.
+func (Codec) Checkpoint(ctx context.Context, local string, actions []byte) (err error) {
+	tmp, err := os.MkdirTemp("", "cairn-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	src := filepath.Join(tmp, "actions.json")
+	if err := os.WriteFile(src, actions, 0o600); err != nil {
+		return err
+	}
+	d, err := open()
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, d.Close()) }()
+	_, err = d.ExecContext(ctx, "COPY (SELECT txn, add, remove, metaData, protocol FROM read_json("+literal(src)+
+		", format='newline_delimited', columns="+checkpointColumns+")) TO "+literal(local)+" (FORMAT PARQUET)")
+	return err
 }

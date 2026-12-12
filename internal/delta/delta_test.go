@@ -176,3 +176,97 @@ func TestReplayRejectsGarbage(t *testing.T) {
 		t.Fatal("garbage accepted")
 	}
 }
+
+func TestExtendAppliesOnlyWhatFollows(t *testing.T) {
+	c := apply(t, nil, file("a.parquet", 1))
+	c = apply(t, c, file("a.parquet", 1), file("b.parquet", 2))
+	first, err := Replay(c[:1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := Extend(first, c[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, _ := Replay(c)
+	if next.Version != 1 || len(next.Files) != 2 || next.Files["b.parquet"].Rows != 2 || next.Version != full.Version {
+		t.Fatalf("%+v", next)
+	}
+	if first.Version != 0 || len(first.Files) != 1 { // the state it started from is left alone
+		t.Fatalf("Extend changed its input: %+v", first)
+	}
+}
+
+func TestPathsWithEscapesAreTheSameFileAfterReplay(t *testing.T) {
+	c := apply(t, nil, file("app=my shop/part#1.parquet", 1))
+	st, err := Replay(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := st.Files["app=my shop/part#1.parquet"]; !ok {
+		t.Fatalf("%v", st.Files)
+	}
+	// So syncing the same files again writes nothing.
+	if _, changed, err := Commit(st, "tbl", []File{file("app=my shop/part#1.parquet", 1)}, now); err != nil || changed {
+		t.Fatalf("changed=%v %v", changed, err)
+	}
+}
+
+func TestCheckpointHoldsTheTableAsItIs(t *testing.T) {
+	c := apply(t, nil, file("b.parquet", 2), file("a.parquet", 1))
+	c = apply(t, c, file("b.parquet", 2), file("c.parquet", 3)) // a removed, c added
+	st, err := Replay(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, n, err := CheckpointActions(st)
+	if err != nil || n != 4 {
+		t.Fatalf("%d actions, %v", n, err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	var keys, paths []string
+	for _, l := range lines {
+		var a map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(l), &a); err != nil || len(a) != 1 {
+			t.Fatalf("%q: %v", l, err)
+		}
+		for k, v := range a {
+			keys = append(keys, k)
+			if k == "add" {
+				var add struct{ Path string }
+				_ = json.Unmarshal(v, &add)
+				paths = append(paths, add.Path)
+			}
+		}
+	}
+	if strings.Join(keys, ",") != "protocol,metaData,add,add" || strings.Join(paths, ",") != "b.parquet,c.parquet" {
+		t.Fatalf("keys %v, files %v", keys, paths)
+	}
+
+	// There is nothing to checkpoint before a first commit, or from a state that was not read from a log.
+	if _, _, err := CheckpointActions(State{Version: -1}); err == nil {
+		t.Fatal("checkpointed an empty table")
+	}
+}
+
+func TestCheckpointNamesAndPointer(t *testing.T) {
+	if got := CheckpointPath(10); got != "_delta_log/00000000000000000010.checkpoint.parquet" {
+		t.Fatal(got)
+	}
+	// A checkpoint is not a commit.
+	if _, ok := ParseVersion(CheckpointPath(10)); ok {
+		t.Fatal("a checkpoint was read as a commit")
+	}
+	if _, ok := ParseVersion(LastCheckpointPath); ok {
+		t.Fatal("_last_checkpoint was read as a commit")
+	}
+	v, err := ParseLastCheckpoint(LastCheckpoint(30, 12))
+	if err != nil || v != 30 {
+		t.Fatalf("%d %v", v, err)
+	}
+	for _, bad := range []string{"", "{}", "not json", `{"version":"x"}`} {
+		if _, err := ParseLastCheckpoint([]byte(bad)); err == nil {
+			t.Errorf("ParseLastCheckpoint(%q) succeeded", bad)
+		}
+	}
+}

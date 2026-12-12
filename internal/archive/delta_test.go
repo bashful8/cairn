@@ -130,19 +130,19 @@ func TestDeltaLogFollowsTheManifests(t *testing.T) {
 	_ = other
 
 	// Syncing again, even from a process that knows nothing, changes nothing.
-	if changed, err := a.syncDelta(ctx, "acme", nil); err != nil || changed {
+	if _, changed, err := a.syncDelta(ctx, "acme", nil); err != nil || changed {
 		t.Fatal("second sync committed", changed, err)
 	}
 
 	// A late part is one more entry; a purge swaps old for new in one entry.
 	late := putPart(t, a, daily, Manifest{Org: "acme", App: "shop", Day: "2026-12-09"},
 		[]*domain.Event{newEvent("acme", "shop", "sales.order.placed", day.Add(3*time.Hour), 5)})
-	if changed, err := a.syncDelta(ctx, "acme", nil); err != nil || !changed || deltaFiles(t, a, "acme").Version != 1 {
+	if _, changed, err := a.syncDelta(ctx, "acme", nil); err != nil || !changed || deltaFiles(t, a, "acme").Version != 1 {
 		t.Fatal("late part", changed, err)
 	}
 	rewritten := putPart(t, a, daily, Manifest{Org: "acme", App: "shop", Day: "2026-12-09"},
 		[]*domain.Event{newEvent("acme", "shop", "sales.order.placed", day.Add(time.Hour), 6)})
-	if changed, err := a.syncDelta(ctx, "acme", map[string]bool{p1.Path: true}); err != nil || !changed {
+	if _, changed, err := a.syncDelta(ctx, "acme", map[string]bool{p1.Path: true}); err != nil || !changed {
 		t.Fatal("purge", changed, err)
 	}
 	st = deltaFiles(t, a, "acme")
@@ -159,7 +159,7 @@ func TestDeltaLogFollowsTheManifests(t *testing.T) {
 
 	// A part that disappeared without a sync (retention, a crash) is removed on the next one.
 	dropPart(t, a, late.Path)
-	if changed, err := a.syncDelta(ctx, "acme", nil); err != nil || !changed || len(deltaFiles(t, a, "acme").Files) != 2 {
+	if _, changed, err := a.syncDelta(ctx, "acme", nil); err != nil || !changed || len(deltaFiles(t, a, "acme").Files) != 2 {
 		t.Fatal("catch-up", changed, err)
 	}
 
@@ -172,7 +172,7 @@ func TestDeltaLogFollowsTheManifests(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, tableRoot("acme"), delta.CommitPath(1))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.syncDelta(ctx, "acme", nil); err == nil {
+	if _, _, err := a.syncDelta(ctx, "acme", nil); err == nil {
 		t.Fatal("a log with a missing version was accepted")
 	}
 	if err := a.syncOrgs(ctx, map[string]bool{"acme": true}, nil); err == nil || !a.deltaPending["acme"] {
@@ -310,7 +310,7 @@ func TestDeltaListsLegacyParts(t *testing.T) {
 	if err := a.putBytes(ctx, manifestPath(m.Path), data); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.syncDelta(ctx, "acme", nil); err != nil {
+	if _, _, err := a.syncDelta(ctx, "acme", nil); err != nil {
 		t.Fatal(err)
 	}
 	f := deltaFiles(t, a, "acme").Files["received_date=2026-12-01/app=shop/"+partFile(m)]
@@ -330,16 +330,16 @@ func TestDeltaSurvivesRestart(t *testing.T) {
 	first := &Archive{Store: store, Codec: duck.Codec{}, Delta: true}
 	putPart(t, first, "archive/org=acme/received_date=2026-12-01/app=shop", Manifest{Org: "acme", App: "shop", Day: "2026-12-01"},
 		[]*domain.Event{newEvent("acme", "shop", "a.b.c", day, 1)})
-	if _, err := first.syncDelta(ctx, "acme", nil); err != nil {
+	if _, _, err := first.syncDelta(ctx, "acme", nil); err != nil {
 		t.Fatal(err)
 	}
 	second := &Archive{Store: store, Codec: duck.Codec{}, Delta: true}
-	if changed, err := second.syncDelta(ctx, "acme", nil); err != nil || changed {
+	if _, changed, err := second.syncDelta(ctx, "acme", nil); err != nil || changed {
 		t.Fatal("a restart rewrote the table", changed, err)
 	}
 	putPart(t, second, "archive/org=acme/received_date=2026-12-02/app=shop", Manifest{Org: "acme", App: "shop", Day: "2026-12-02"},
 		[]*domain.Event{newEvent("acme", "shop", "a.b.c", day.Add(24*time.Hour), 2)})
-	if changed, err := second.syncDelta(ctx, "acme", nil); err != nil || !changed || deltaFiles(t, first, "acme").Version != 1 {
+	if _, changed, err := second.syncDelta(ctx, "acme", nil); err != nil || !changed || deltaFiles(t, first, "acme").Version != 1 {
 		t.Fatal(changed, err)
 	}
 }
@@ -348,7 +348,7 @@ func TestDeltaSurvivesRestart(t *testing.T) {
 func TestDeltaNothingToDo(t *testing.T) {
 	ctx := context.Background()
 	a := &Archive{Store: filestore.Store{Root: t.TempDir()}, Codec: duck.Codec{}, Delta: true}
-	if changed, err := a.syncDelta(ctx, "ghost", nil); err != nil || changed || len(commits(t, a, "ghost")) != 0 {
+	if _, changed, err := a.syncDelta(ctx, "ghost", nil); err != nil || changed || len(commits(t, a, "ghost")) != 0 {
 		t.Fatal(changed, err)
 	}
 	if orgs, err := a.archiveOrgs(ctx); err != nil || len(orgs) != 0 {
@@ -364,5 +364,204 @@ func TestDeltaNothingToDo(t *testing.T) {
 	}
 	if err := a.CatchUpDelta(ctx); err != nil {
 		t.Fatal("catch-up with Delta off", err)
+	}
+}
+
+// addDay exports one more complete day for acme and syncs the log: one commit per call.
+func addDay(t *testing.T, a *Archive, n int) Manifest {
+	t.Helper()
+	at := day.Add(time.Duration(n) * 24 * time.Hour)
+	m := putPart(t, a, "archive/org=acme/received_date="+at.Format("2006-01-02")+"/app=shop",
+		Manifest{Org: "acme", App: "shop", Day: at.Format("2006-01-02")},
+		[]*domain.Event{newEvent("acme", "shop", "sales.order.placed", at, n)})
+	if err := a.syncOrgs(context.Background(), map[string]bool{"acme": true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestDeltaCheckpointEveryTenCommits(t *testing.T) {
+	ctx := context.Background()
+	a := &Archive{Store: filestore.Store{Root: t.TempDir()}, Codec: duck.Codec{}, Delta: true}
+	for n := 0; n < delta.CheckpointEvery-1; n++ { // versions 0..8
+		addDay(t, a, n)
+	}
+	if v, err := a.lastCheckpoint(ctx, "acme"); err != nil || v != -1 {
+		t.Fatalf("a checkpoint before it is due: %d %v", v, err)
+	}
+	addDay(t, a, 9) // version 9: ten commits
+	v, err := a.lastCheckpoint(ctx, "acme")
+	if err != nil || v != 9 {
+		t.Fatalf("checkpoint at %d %v", v, err)
+	}
+	local, err := a.Store.Local(ctx, tableRoot("acme")+delta.CheckpointPath(9))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// It holds the protocol, the metadata and every file, once.
+	d, err := os.ReadFile(local)
+	if err != nil || len(d) == 0 {
+		t.Fatal(err)
+	}
+	ds, err := a.DeltaStatus(ctx)
+	if err != nil || ds["acme"].Checkpoint != 9 || ds["acme"].Version != 9 || ds["acme"].Files != 10 {
+		t.Fatalf("%+v %v", ds, err)
+	}
+	addDay(t, a, 10)
+	if v, _ := a.lastCheckpoint(ctx, "acme"); v != 9 {
+		t.Fatalf("a checkpoint one commit after the last: %d", v)
+	}
+	// A failed checkpoint is retried by the next sync and never loses the commit.
+	a.Codec = failingCheckpoints{duck.Codec{}}
+	for n := 11; n < 20; n++ {
+		addDay(t, a, n)
+	}
+	if v, _ := a.lastCheckpoint(ctx, "acme"); v != 9 || deltaFiles(t, a, "acme").Version != 19 {
+		t.Fatalf("checkpoint %d, version %d", v, deltaFiles(t, a, "acme").Version)
+	}
+	if !a.deltaPending["acme"] {
+		t.Fatal("the failure was forgotten")
+	}
+	a.Codec = duck.Codec{}
+	st, _, err := a.syncDelta(ctx, "acme", nil) // what CatchUpDelta does for each pending organization
+	if err == nil {
+		err = a.checkpointIfDue(ctx, "acme", st)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := a.lastCheckpoint(ctx, "acme"); v != 19 {
+		t.Fatalf("not retried: %d", v)
+	}
+}
+
+type failingCheckpoints struct{ duck.Codec }
+
+func (failingCheckpoints) Checkpoint(context.Context, string, []byte) error {
+	return fmt.Errorf("disk full")
+}
+
+// A reader that starts from the checkpoint must see exactly the table: delete the commits before it.
+func TestDeltaCheckpointReadsWithDeltaRs(t *testing.T) {
+	python := os.Getenv("CAIRN_TEST_DELTALAKE_PYTHON")
+	if python == "" {
+		t.Skip("CAIRN_TEST_DELTALAKE_PYTHON is not set")
+	}
+	ctx := context.Background()
+	root := t.TempDir()
+	a := &Archive{Store: filestore.Store{Root: root}, Codec: duck.Codec{}, Delta: true}
+	for n := 0; n < 12; n++ {
+		addDay(t, a, n)
+	}
+	gone := addDay(t, a, 12)
+	if err := a.syncOrgs(ctx, map[string]bool{"acme": true}, map[string]bool{gone.Path: true}); err != nil { // commit 13 removes it
+		t.Fatal(err)
+	}
+	dropPart(t, a, gone.Path)
+	if v, err := a.lastCheckpoint(ctx, "acme"); err != nil || v != 9 {
+		t.Fatalf("checkpoint %d %v", v, err)
+	}
+	for v := int64(0); v < 9; v++ { // what a log cleanup would leave
+		if err := os.Remove(filepath.Join(root, tableRoot("acme"), delta.CommitPath(v))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := `
+import sys, os, json, traceback
+try:
+    from deltalake import DeltaTable
+    dt = DeltaTable(sys.argv[1])
+    print(json.dumps({"version": dt.version(), "files": len(dt.file_uris()), "rows": dt.to_pyarrow_table().num_rows}), flush=True)
+    os._exit(0)
+except BaseException:
+    traceback.print_exc(); sys.stderr.flush(); os._exit(1)
+`
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, python, "-c", script, filepath.Join(root, tableRoot("acme"))).CombinedOutput()
+	if err != nil {
+		t.Fatalf("delta-rs could not read from the checkpoint: %v\n%s", err, out)
+	}
+	var got struct{ Version, Files, Rows int }
+	if err := json.Unmarshal(out[strings.LastIndex(strings.TrimSpace(string(out)), "\n")+1:], &got); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got.Version != 13 || got.Files != 12 || got.Rows != 12 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestDeltaGuards(t *testing.T) {
+	ctx := context.Background()
+	if _, err := (&Archive{Delta: true}).SyncDelta(ctx, ""); err == nil || !strings.Contains(err.Error(), "ARCHIVE_TARGET") {
+		t.Fatalf("without a store: %v", err)
+	}
+	off := &Archive{Store: filestore.Store{Root: t.TempDir()}, Codec: duck.Codec{}}
+	if _, err := off.SyncDelta(ctx, ""); err == nil || !strings.Contains(err.Error(), "CAIRN_ARCHIVE_DELTA") {
+		t.Fatalf("with Delta off: %v", err)
+	}
+	if err := off.CatchUpDelta(ctx); err != nil { // nothing to do, and no database needed to know it
+		t.Fatal(err)
+	}
+	if ds, err := off.DeltaStatus(ctx); err != nil || ds != nil {
+		t.Fatalf("status with Delta off: %v %v", ds, err)
+	}
+	if (DeltaOrg{Files: 2, Parts: 3}).InSync() || !(DeltaOrg{Files: 3, Parts: 3}).InSync() {
+		t.Fatal("InSync")
+	}
+}
+
+// listFails makes the object store unreadable for one operation.
+type listFails struct{ filestore.Store }
+
+func (listFails) List(context.Context, string) ([]string, error) {
+	return nil, fmt.Errorf("store down")
+}
+
+// A sync that fails is reported, remembered for the next maintenance run, and does not touch the log.
+func TestDeltaFailedSyncIsRemembered(t *testing.T) {
+	ctx := context.Background()
+	a := &Archive{Store: listFails{filestore.Store{Root: t.TempDir()}}, Codec: duck.Codec{}, Delta: true}
+	err := a.syncOrgs(ctx, map[string]bool{"acme": true}, nil)
+	if err == nil || !strings.Contains(err.Error(), "store down") || !a.deltaPending["acme"] {
+		t.Fatalf("%v pending=%v", err, a.deltaPending)
+	}
+	if _, err := a.DeltaStatus(ctx); err == nil {
+		t.Fatal("status of an unreadable store succeeded")
+	}
+}
+
+// A log with a gap is refused, not repaired: someone else changed the prefix.
+func TestDeltaRefusesALogWithAGap(t *testing.T) {
+	ctx := context.Background()
+	a := &Archive{Store: filestore.Store{Root: t.TempDir()}, Codec: duck.Codec{}, Delta: true}
+	addDay(t, a, 0)
+	addDay(t, a, 1)
+	if err := a.Store.Delete(ctx, tableRoot("acme")+delta.CommitPath(0)); err != nil {
+		t.Fatal(err)
+	}
+	a.deltaStates = nil // as after a restart
+	if _, err := a.loadDelta(ctx, "acme"); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// The state kept in memory only ever saves reads: a log that another process extended, or shortened, is
+// followed.
+func TestDeltaKeptStateFollowsTheLog(t *testing.T) {
+	ctx := context.Background()
+	store := filestore.Store{Root: t.TempDir()}
+	a := &Archive{Store: store, Codec: duck.Codec{}, Delta: true}
+	addDay(t, a, 0)
+	other := &Archive{Store: store, Codec: duck.Codec{}, Delta: true} // the `cairn delta-sync` command
+	addDay(t, other, 1)
+	if st := deltaFiles(t, a, "acme"); st.Version != 1 || len(st.Files) != 2 {
+		t.Fatalf("a commit by someone else: %+v", st)
+	}
+	if err := store.Delete(ctx, tableRoot("acme")+delta.CommitPath(1)); err != nil {
+		t.Fatal(err)
+	}
+	if st := deltaFiles(t, a, "acme"); st.Version != 0 || len(st.Files) != 1 {
+		t.Fatalf("a log that lost its last commit: %+v", st)
 	}
 }

@@ -38,9 +38,15 @@ copied or converted.
 - Raw access bypasses `maskPII` and the per-organization checks of `cairn query`. Whoever can read the prefix
   reads everything in it, PII included; give each organization its own credentials scope, and treat this
   access as admin access. Not solved here.
-- No checkpoints yet: a reader replays every commit. One commit per export run (plus imports and purges) is
-  hundreds a year, which is fine; a checkpoint writer is the next step when it is not. A log directory that
-  has been compacted by someone else is refused, not repaired.
+- **Checkpoints** (added after the first version): every 10 commits Cairn writes
+  `_delta_log/<v>.checkpoint.parquet` and moves `_delta_log/_last_checkpoint`, so a reader replays at most the
+  commits since then. The file is a single-part, classic checkpoint (protocol, metadata, adds; no tombstones)
+  written with DuckDB from the log's own actions. Commits are never deleted, so Cairn itself ignores the
+  checkpoint and keeps the log state in memory, reading only the commits it has not seen. A checkpoint that
+  fails to write costs readers speed only and is retried by the next sync; `cairn status` shows the latest
+  version per organization. **Verified** with delta-rs reading a table whose first commits were removed
+  (`TestDeltaCheckpointReadsWithDeltaRs`); not yet with Spark. A log directory that has been compacted by
+  someone else is refused, not repaired.
 - `parts` written before this change have no stored size or statistics: the first sync measures their size
   (one download each on S3) and lists them with a row count only.
 - Off by default. Parts always carry `bytes` and `stats` in their manifests, so turning the flag on later needs
