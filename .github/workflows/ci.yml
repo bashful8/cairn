@@ -1,0 +1,28 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # fmt, vet, dependency allowlist, unit and integration tests (-race, DuckDB included),
+      # and the coverage floor. The test stack (Postgres, NATS, an S3-compatible server) runs in Docker.
+      - run: make check
+      - if: failure()
+        run: docker compose -f deploy/compose.test.yml -p cairn-test logs --no-color --tail=200
