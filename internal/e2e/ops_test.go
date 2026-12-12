@@ -4,12 +4,15 @@ package e2e
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/bashful8/cairn/internal/catalog"
 	"github.com/bashful8/cairn/internal/platform/app"
 )
 
@@ -101,6 +104,39 @@ func TestIndexedAttributesAndSelfTelemetry(t *testing.T) {
 	if got := indexes(); got != 2 {
 		t.Fatalf("indexes: %d", got)
 	}
+	// They are built per partition in the background, without blocking writes, and end up valid.
+	built := func() bool {
+		n, err := catalog.PendingIndexes(context.Background(), w.pool)
+		return err == nil && n == 0
+	}
+	partitionIndexes := func() (n, partitions int) {
+		ctx := context.Background()
+		err := w.pool.QueryRow(ctx, `SELECT count(*) FROM pg_inherits h JOIN pg_class p ON p.oid=h.inhparent
+			WHERE starts_with(p.relname,'attr_') AND p.relkind='I'`).Scan(&n)
+		if err == nil {
+			err = w.pool.QueryRow(ctx, `SELECT count(*) FROM pg_inherits WHERE inhparent='events.events'::regclass`).Scan(&partitions)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n, partitions
+	}
+	w.eventually("indexes built", func() bool {
+		n, parts := partitionIndexes()
+		return built() && parts == 1 && n == 2
+	})
+	// A partition made after the indexes were declared gets its own, whether Postgres creates them with
+	// the partition or the builder has to.
+	if _, err := w.pool.Exec(context.Background(), `CREATE TABLE events.events_2099_01 PARTITION OF events.events
+		FOR VALUES FROM ('2099-01-01') TO ('2099-02-01')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&catalog.Store{Pool: w.pool}).BuildIndexes(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n, parts := partitionIndexes(); !built() || parts != 2 || n != 4 {
+		t.Fatalf("after a new partition: %d indexes on %d partitions", n, parts)
+	}
 	// A value too long for a btree must still be stored.
 	w.send(base, key, `{"code":"sales.order.placed","payload":{"total":1,"note":"`+strings.Repeat("n", 20_000)+`"}}`)
 	w.eventually("stored", func() bool { return w.count("event_code='sales.order.placed'") == 1 })
@@ -140,4 +176,56 @@ func TestTypeScriptSDKLive(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	w.eventually("stored", func() bool { return w.count("actor_id='sdk'") == 1 })
+}
+
+// A build interrupted at any point is finished by the next one: the child index may be missing, whole
+// but not attached, or left invalid by a cancelled CREATE INDEX CONCURRENTLY.
+func TestIndexBuildResumesAfterInterruption(t *testing.T) {
+	w := newWorld(t, "single")
+	base, _ := w.start("all")
+	key := w.setup(base, "default")
+	w.send(base, key, `{"code":"sales.order.placed","payload":{"total":1}}`)
+	w.eventually("stored", func() bool { return w.count("event_code='sales.order.placed'") == 1 })
+	ctx := context.Background()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := w.pool.Exec(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	store := &catalog.Store{Pool: w.pool}
+	partition := "events_" + time.Now().UTC().Format("2006_01")
+	parent := "attr_00000000000000000000000000000000_aaaaaaaaaaaa"
+	sum := sha256.Sum256([]byte(parent + "/" + partition))
+	child := "attrp_" + hex.EncodeToString(sum[:10])
+	exec(`CREATE INDEX ` + parent + ` ON ONLY events.events USING hash ((payload->>'total')) WHERE event_code='x'`)
+	built := func() bool { n, err := catalog.PendingIndexes(ctx, w.pool); return err == nil && n == 0 }
+	if built() {
+		t.Fatal("a declared index over an existing partition starts out valid")
+	}
+
+	// Whole but not attached: the crash fell between the two statements.
+	exec(`CREATE INDEX ` + child + ` ON events.` + partition + ` USING hash ((payload->>'total')) WHERE event_code='x'`)
+	if err := store.BuildIndexes(ctx); err != nil || !built() {
+		t.Fatalf("attach: %v, built=%v", err, built())
+	}
+
+	// Invalid: a second index, whose child a cancelled concurrent build left behind.
+	parent2 := "attr_00000000000000000000000000000000_bbbbbbbbbbbb"
+	sum = sha256.Sum256([]byte(parent2 + "/" + partition))
+	child2 := "attrp_" + hex.EncodeToString(sum[:10])
+	exec(`CREATE INDEX ` + parent2 + ` ON ONLY events.events USING hash ((payload->>'total')) WHERE event_code='y'`)
+	exec(`CREATE INDEX ` + child2 + ` ON events.` + partition + ` USING hash ((payload->>'total')) WHERE event_code='y'`)
+	exec(`UPDATE pg_index SET indisvalid=false WHERE indexrelid='events.` + child2 + `'::regclass`)
+	if err := store.BuildIndexes(ctx); err != nil || !built() {
+		t.Fatalf("rebuild: %v, built=%v", err, built())
+	}
+	var valid bool
+	if err := w.pool.QueryRow(ctx, `SELECT indisvalid FROM pg_index WHERE indexrelid='events.`+child2+`'::regclass`).Scan(&valid); err != nil || !valid {
+		t.Fatalf("rebuilt index: valid=%v %v", valid, err)
+	}
+	// Nothing left to do is not an error, and a second builder does not wait for the first.
+	if err := store.BuildIndexes(ctx); err != nil {
+		t.Fatal(err)
+	}
 }

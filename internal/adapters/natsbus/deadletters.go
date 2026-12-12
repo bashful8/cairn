@@ -105,3 +105,23 @@ func (d DeadLetters) Replay(ctx context.Context, org string) (n int, err error) 
 	})
 	return n, err
 }
+
+// Discard drops the parked messages of an organization, or only the one with sequence seq (0: all), and
+// overwrites them on disk. They are acknowledged events: with apply false it only returns what it would drop.
+func (d DeadLetters) Discard(ctx context.Context, org string, seq uint64, apply bool) ([]Parked, error) {
+	var out []Parked
+	err := d.walk(ctx, org, func(stream jetstream.Stream, m *jetstream.RawStreamMsg) error {
+		if seq != 0 && m.Sequence != seq {
+			return nil
+		}
+		out = append(out, Parked{m.Sequence, m.Time, m.Header.Get("Cairn-Reason"), m.Data})
+		if !apply {
+			return nil
+		}
+		return remove(ctx, stream, m.Sequence)
+	})
+	if err == nil && seq != 0 && len(out) == 0 {
+		err = fmt.Errorf("dead letters: no message %d parked for %q", seq, org)
+	}
+	return out, err
+}

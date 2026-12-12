@@ -108,6 +108,24 @@ func Run(ctx context.Context, cfg config.Config, cmd cli.Command, stdout io.Writ
 			log.Info("replayed", "messages", n)
 			return err
 		}
+		if cmd.Action == "discard" {
+			// Dead letters are events that were acknowledged, so this is the one place they are lost on
+			// purpose: each one is logged (without its payload) before it goes.
+			dropped, err := dead.Discard(ctx, cmd.Org, cmd.Seq, cmd.Yes)
+			for _, p := range dropped {
+				d := describe(p)
+				if cmd.Yes {
+					log.Warn("dead letter discarded", "org", cmd.Org, "seq", d.Seq, "reason", d.Reason, "events", d.Events)
+				}
+				if encErr := out.Encode(d); encErr != nil && err == nil {
+					err = encErr
+				}
+			}
+			if !cmd.Yes && err == nil {
+				log.Info("nothing discarded: these would be; repeat with --yes", "messages", len(dropped))
+			}
+			return err
+		}
 		parked, err := dead.List(ctx, cmd.Org)
 		if err != nil {
 			return err
@@ -124,7 +142,7 @@ func Run(ctx context.Context, cfg config.Config, cmd cli.Command, stdout io.Writ
 			return err
 		}
 		defer closeNATS()
-		s, err := status(ctx, pool, js, a.Store != nil)
+		s, err := status(ctx, pool, js, a)
 		if err != nil {
 			return err
 		}

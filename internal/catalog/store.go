@@ -93,7 +93,7 @@ func NewSecret(prefix string) string {
 
 // change runs fn in a transaction that is audited and announced to caches on commit.
 func (s *Store) change(ctx context.Context, org uuid.UUID, actor, action, target string, fn func(pgx.Tx) error) error {
-	return dbErr(pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+	err := dbErr(pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if err := fn(tx); err != nil {
 			return err
 		}
@@ -105,6 +105,10 @@ func (s *Store) change(ctx context.Context, org uuid.UUID, actor, action, target
 		_, err = tx.Exec(ctx, "SELECT pg_notify($1, '')", Channel)
 		return err
 	}))
+	if err == nil {
+		s.kickIndexes(ctx) // a change may have declared indexes; building them must not delay the answer
+	}
+	return err
 }
 
 // read runs fn as the restricted role, so row-level security isolates the organization.
@@ -367,7 +371,7 @@ func (s *Store) Events(ctx context.Context, org Org) ([]Event, error) {
 
 // RefreshAll rebuilds every typed view.
 func (s *Store) RefreshAll(ctx context.Context) error {
-	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT d.id, o.id, o.slug FROM catalog.event_definitions d
 			JOIN catalog.organizations o ON o.id=d.org_id`)
 		if err != nil {
@@ -388,4 +392,8 @@ func (s *Store) RefreshAll(ctx context.Context) error {
 		}
 		return nil
 	})
+	if err == nil {
+		s.kickIndexes(ctx)
+	}
+	return err
 }

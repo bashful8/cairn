@@ -250,7 +250,9 @@ func dropView(ctx context.Context, tx pgx.Tx, name string) error {
 }
 
 // refreshIndexes keeps one partial index per attribute flagged indexed. Hash indexes take values of any
-// length, so a long string can never make an insert fail. Building one blocks writes to events.
+// length, so a long string can never make an insert fail. A new index is only declared here, on the
+// partitioned table and invalid (no rows are read, so writes are not blocked); BuildIndexes builds it
+// on each partition without locking them.
 func refreshIndexes(ctx context.Context, tx pgx.Tx, id uuid.UUID, where string, types map[string]string) error {
 	prefix := "attr_" + strings.ReplaceAll(id.String(), "-", "") + "_"
 	wanted := map[string]string{} // index name → expression
@@ -293,7 +295,7 @@ func refreshIndexes(ctx context.Context, tx pgx.Tx, id uuid.UUID, where string, 
 	}
 	for name, expr := range wanted {
 		_, err := tx.Exec(ctx, "CREATE INDEX "+pgx.Identifier{name}.Sanitize()+
-			" ON events.events USING hash ((("+expr+"))) WHERE "+where)
+			" ON ONLY events.events USING hash ((("+expr+"))) WHERE "+where)
 		if err != nil {
 			return fmt.Errorf("index: %w", err)
 		}

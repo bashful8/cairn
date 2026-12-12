@@ -105,7 +105,7 @@ func Serve(ctx context.Context, cfg config.Config, mode string, log *slog.Logger
 		admin := &httpapi.Admin{Store: store, TokenHash: cfg.AdminTokenHash, SingleOrg: cfg.Tenancy == "single", Log: log}
 		mux.Handle("/admin/", admin.Handler())
 		mux.Handle("GET /status", admin.OnlyAdmin(func(ctx context.Context) (any, error) {
-			return status(ctx, pool, js, arch.Store != nil)
+			return status(ctx, pool, js, arch)
 		}))
 	}
 	if runs("api") || runs("worker") {

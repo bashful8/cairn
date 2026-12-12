@@ -104,3 +104,48 @@ func TestDeadLettersAreListedAndReplayed(t *testing.T) {
 		t.Fatalf("left behind: %s", got)
 	}
 }
+
+// Verifies: R-OPS-01 — an operator can drop dead letters deliberately, and nothing goes without --yes.
+func TestDeadLettersAreDiscardedOnlyOnRequest(t *testing.T) {
+	ctx := context.Background()
+	js := testenv.NATS(t)
+	cfg := natsbus.Defaults(0)
+	dlq, err := js.Stream(ctx, cfg.DLQ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dlq.Purge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dlq.Purge(context.Background()) })
+	for _, org := range []string{"default", "default", "other"} {
+		if _, err := js.Publish(ctx, cfg.DLQSubject+"."+cfg.Subject+"."+org+".shop", []byte(`[]`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dead := natsbus.DeadLetters{JS: js, Config: cfg}
+	left := func() uint64 {
+		info, err := dlq.Info(ctx, jetstream.WithSubjectFilter(">"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.State.Msgs
+	}
+
+	if got, err := dead.Discard(ctx, "default", 0, false); err != nil || len(got) != 2 || left() != 3 {
+		t.Fatalf("dry run: %d %v, %d left", len(got), err, left())
+	}
+	first, _ := dead.List(ctx, "default")
+	if _, err := dead.Discard(ctx, "default", first[0].Seq+100, true); err == nil {
+		t.Fatal("discarding a message that is not parked succeeded")
+	}
+	if got, err := dead.Discard(ctx, "default", first[1].Seq, true); err != nil || len(got) != 1 || left() != 2 {
+		t.Fatalf("one message: %d %v, %d left", len(got), err, left())
+	}
+	if got, err := dead.Discard(ctx, "default", 0, true); err != nil || len(got) != 1 || left() != 1 {
+		t.Fatalf("the rest: %d %v, %d left", len(got), err, left())
+	}
+	if rest, _ := dead.List(ctx, "other"); len(rest) != 1 { // another organization's are not touched
+		t.Fatalf("other organization: %d", len(rest))
+	}
+}

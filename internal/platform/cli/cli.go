@@ -17,7 +17,9 @@ type Command struct {
 	Org      string        // query, import, subject, mcp, push, pull (default "default")
 	App      string        // import
 	Env      string        // import (default "prod")
-	Action   string        // subject: "export" | "purge"; dlq: "list" | "replay"
+	Action   string        // subject: "export" | "purge"; dlq: "list" | "replay" | "discard"
+	Seq      uint64        // dlq discard: one message (default: all of the organization's)
+	Yes      bool          // dlq discard: do it; without it, only list what would go
 	Arg      string        // query: SQL; import, push: file; subject: id; bench: event code
 	URL      string        // bench
 	Rate     int           // bench: events per second
@@ -66,11 +68,15 @@ func Parse(args []string) (Command, error) {
 		org()
 		positional = 1
 	case "dlq":
-		if len(rest) == 0 || (rest[0] != "list" && rest[0] != "replay") {
-			return Command{}, errors.New("dlq: want list or replay")
+		if len(rest) == 0 || !slices.Contains([]string{"list", "replay", "discard"}, rest[0]) {
+			return Command{}, errors.New("dlq: want list, replay or discard")
 		}
 		cmd.Action, rest = rest[0], rest[1:]
 		org()
+		if cmd.Action == "discard" {
+			fs.Uint64Var(&cmd.Seq, "seq", 0, "")
+			fs.BoolVar(&cmd.Yes, "yes", false, "")
+		}
 	case "bench":
 		fs.StringVar(&cmd.URL, "url", "http://localhost:8080", "")
 		fs.IntVar(&cmd.Rate, "rate", 1000, "")
@@ -118,6 +124,7 @@ Commands:
   import --app=a [--org=o --env=e] file.ndjson
   subject export|purge [--org=o] <id>     data subject requests (LGPD)
   dlq list|replay [--org=o]               inspect dead letters; replay them once the cause is fixed
+  dlq discard [--org=o --seq=n --yes]     drop dead letters for good (lists them unless --yes)
   mcp [--org=o]                           MCP server on stdio
   pull [--org=o]                          print the catalog as events.yaml
   push [--org=o] events.yaml              make the catalog match the file

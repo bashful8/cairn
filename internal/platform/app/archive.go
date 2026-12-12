@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +24,7 @@ import (
 	"github.com/bashful8/cairn/internal/adapters/filestore"
 	"github.com/bashful8/cairn/internal/adapters/s3store"
 	"github.com/bashful8/cairn/internal/archive"
+	"github.com/bashful8/cairn/internal/catalog"
 	"github.com/bashful8/cairn/internal/platform/config"
 )
 
@@ -105,7 +108,11 @@ type Status struct {
 	LastExport     *time.Time `json:"last_export"`
 	DatabaseBytes  int64      `json:"database_bytes"`
 	ArchiveEnabled bool       `json:"archive_enabled"`
-	Warning        string     `json:"warning,omitempty"`
+	// Delta log per organization; absent unless CAIRN_ARCHIVE_DELTA is on.
+	Delta map[string]archive.DeltaOrg `json:"delta,omitempty"`
+	// Attribute indexes declared but not built yet (a build never blocks writes; this should fall to 0).
+	IndexesBuilding int    `json:"indexes_building,omitempty"`
+	Warning         string `json:"warning,omitempty"`
 	// Events refused since yesterday (UTC), by "<org>/<app> <reason>".
 	Rejected map[string]int64 `json:"rejected_since_yesterday"`
 }
@@ -116,8 +123,8 @@ const (
 	statusLockWait = "2s"
 )
 
-func status(ctx context.Context, pool *pgxpool.Pool, js jetstream.JetStream, archiveEnabled bool) (Status, error) {
-	s := Status{ArchiveEnabled: archiveEnabled}
+func status(ctx context.Context, pool *pgxpool.Pool, js jetstream.JetStream, a *archive.Archive) (Status, error) {
+	s := Status{ArchiveEnabled: a.Store != nil}
 	ctx, cancel := context.WithTimeout(ctx, statusTimeout)
 	defer cancel()
 	for name, into := range map[string]*uint64{"EVENTS": &s.Backlog, "EVENTS_DLQ": &s.DeadLetters} {
@@ -147,6 +154,22 @@ func status(ctx context.Context, pool *pgxpool.Pool, js jetstream.JetStream, arc
 	if err != nil {
 		return s, err
 	}
+	// The object store may be slow: it gets its own share of the time, so the database reads below still run.
+	dctx, stop := context.WithTimeout(ctx, statusTimeout/3)
+	s.Delta, err = a.DeltaStatus(dctx)
+	stop()
+	if err != nil {
+		s.Warning = "the Delta log cannot be read: " + err.Error()
+	} else {
+		for _, org := range slices.Sorted(maps.Keys(s.Delta)) {
+			if d := s.Delta[org]; !d.InSync() {
+				s.Warning = joinWarning(s.Warning, fmt.Sprintf("the Delta table of %s lists %d of %d parts: run `cairn delta-sync`", org, d.Files, d.Parts))
+			}
+		}
+	}
+	if s.IndexesBuilding, err = catalog.PendingIndexes(ctx, pool); err != nil {
+		return s, err
+	}
 	s.Rejected = map[string]int64{}
 	rows, err := pool.Query(ctx, `SELECT org || '/' || app || ' ' || reason, sum(events)::bigint FROM ops.rejections
 		WHERE day >= (now() AT TIME ZONE 'UTC')::date - 1 GROUP BY 1`)
@@ -168,10 +191,32 @@ func status(ctx context.Context, pool *pgxpool.Pool, js jetstream.JetStream, arc
 	})
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.Code == "55P03" { // lock_not_available
-		s.Warning = "the events table is locked; unexported_rows and oldest_unexported are unknown"
+		s.Warning = joinWarning(s.Warning, "the events table is locked; unexported_rows and oldest_unexported are unknown")
 		return s, nil
 	}
+	// Queries load every unexported event into memory: say so before they start failing.
+	if err == nil && s.Unexported != nil {
+		s.Warning = joinWarning(s.Warning, exportBacklogWarning(*s.Unexported))
+	}
 	return s, err
+}
+
+// exportBacklogWarning is empty until the unexported events near the most a query can load.
+func exportBacklogWarning(n int64) string {
+	if n <= archive.MaxHot*8/10 {
+		return ""
+	}
+	return fmt.Sprintf("%d events are not exported yet; queries fail above %d: run `cairn export`", n, archive.MaxHot)
+}
+
+func joinWarning(a, b string) string {
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	}
+	return a + "; " + b
 }
 
 func alert(ctx context.Context, url, message string) error {
@@ -201,15 +246,21 @@ func alert(ctx context.Context, url, message string) error {
 func maintainLoop(ctx context.Context, a *archive.Archive, cfg config.Config, js jetstream.JetStream, self *telemetry, log *slog.Logger) {
 	tick := time.NewTicker(maintenanceEvery)
 	defer tick.Stop()
+	store := &catalog.Store{Pool: a.Pool}
 	for {
 		var problems []string
+		// Finishes indexes a crash or a failed build left unbuilt.
+		if err := store.BuildIndexes(ctx); err != nil && ctx.Err() == nil {
+			log.Error("attribute indexes", "error", err)
+			problems = append(problems, "attribute indexes: "+err.Error())
+		}
 		if a.Store != nil {
 			if err := Maintain(ctx, a, cfg, log); err != nil && ctx.Err() == nil {
 				log.Error("maintenance failed", "error", err)
 				problems = append(problems, "maintenance failed: "+err.Error())
 			}
 		}
-		s, err := status(ctx, a.Pool, js, a.Store != nil)
+		s, err := status(ctx, a.Pool, js, a)
 		switch {
 		case err != nil && ctx.Err() == nil:
 			log.Warn("status", "error", err)
