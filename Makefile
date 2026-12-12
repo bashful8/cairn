@@ -1,6 +1,6 @@
 GO        ?= go
 PKGS      ?= ./...
-COVER_MIN ?= 70
+COVER_MIN ?= 80
 TEST_COMPOSE := docker compose -f deploy/compose.test.yml -p cairn-test
 
 export CAIRN_TEST_PG_URL   ?= postgres://cairn:cairn@localhost:55432/postgres?sslmode=disable

@@ -33,7 +33,8 @@ Batch dedup (API) → JetStream dedup window (~10 min) → Postgres PK `(event_i
 - Event row: envelope columns + `context jsonb` + `payload jsonb` + `trust`.
 - RLS by `org_id` (`SET app.org_id`). `CAIRN_TENANCY=single` (default org `default`) or `multi`.
 - Parquet: `archive/org=/received_date=/app=/part-*.parquet`, fixed schema (envelope + JSON strings), sorted `(event_code, occurred_at)`, ZSTD; `_catalog/` snapshots and `_manifest/` (written last). Imports under `org=/imports/occurred_month=/`.
-- Delta (`CAIRN_ARCHIVE_DELTA=true`, ADR 0005): `archive/org=<org>/_delta_log/` lists the parts in place, so each org's archive is a Delta table. Reconciled to the manifests (truth) under the maintenance lock; a purge swaps old for new parts in one commit before deleting the old files.
+- Delta (`CAIRN_ARCHIVE_DELTA=true`, ADR 0005): `archive/org=<org>/_delta_log/` lists the parts in place, so each org's archive is a Delta table. Reconciled to the manifests (truth) under the maintenance lock; a purge swaps old for new parts in one commit before deleting the old files; a checkpoint is written every 10 commits.
+- Attribute indexes are declared `ON ONLY` the partitioned events table (no rows read, writes not blocked) and built per partition with `CREATE INDEX CONCURRENTLY` in the background (`catalog.BuildIndexes`, also hourly and at startup, so an interrupted build is finished). New partitions get theirs with the partition.
 - `HOT_WINDOW` (default 90d) in Postgres; `ARCHIVE_RETENTION` ceiling for Parquet (default none). Postgres is rebuildable (`cairn restore`).
 
 ## Catalog

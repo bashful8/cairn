@@ -95,7 +95,7 @@ events.where("event_code = 'sales.order.placed' AND occurred_at >= '2026-12-01'"
 
 The log is checked against delta-rs; the Spark and DuckDB (`delta_scan`) snippets are expected to work but have not
 been run yet. `payload` and `context` are JSON strings. Reading the files directly bypasses PII masking: whoever can read the prefix is an admin.
-Details and limits (erasure, time travel, no checkpoints yet): `docs/adr/0005-delta-table-over-the-archive.md`.
+Details and limits (erasure, time travel, checkpoints): `docs/adr/0005-delta-table-over-the-archive.md`.
 
 ## Event fields
 
@@ -161,11 +161,13 @@ stuck worker. `/status` (admin token) or `cairn status` does:
 | Field | Healthy |
 |---|---|
 | `backlog_batches`, `backlog_oldest_seconds` | near 0; an age that keeps growing means events are not being stored |
-| `dead_letters` | 0; each is logged as `dead-lettered`, `cairn dlq list` shows why, `cairn dlq replay` retries them |
+| `dead_letters` | 0; each is logged as `dead-lettered`, `cairn dlq list` shows why, `cairn dlq replay` retries them, `cairn dlq discard` drops them for good |
 | `unexported_rows` | 0 an hour after midnight UTC (counts complete days only) |
 | `oldest_unexported`, `last_export` | less than 2 days old |
 | `rejected_since_yesterday` | empty; counts refused events by app and reason, a few seconds behind |
-| `warning` | absent; set when the database cannot be read |
+| `delta` | per organization: `files` equals `parts`; `checkpoint` is the version of the latest checkpoint (-1 until 10 commits). Off unless `CAIRN_ARCHIVE_DELTA` is on; if they differ, `cairn delta-sync` repairs it |
+| `indexes_building` | 0; indexed attributes are built per partition in the background and never block writes |
+| `warning` | absent; set when the database cannot be read, a Delta table is behind, or unexported events near the query limit |
 
 `hot_rows_estimate` is Postgres's own estimate and lags behind inserts.
 
@@ -191,14 +193,18 @@ The credentials need list, get, put and delete, including object versions.
 ## Known limits
 
 - The default archive is a local volume (`file://`): back it up, or use `s3://` (below).
-- Attribute indexes are built while writes to `events` are blocked.
+- An attribute flagged `indexed` is queryable by index only once its build finishes (`indexes_building` in
+  status); writes are never blocked, but a build over a very large partition takes a while.
 - Retries are deduplicated for good only when `occurred_at` is stable: send `occurred_at`, or a UUIDv7 `event_id`.
 - Subject export and purge cover Postgres, the dead-letter stream and the archive, but not your own backups.
-- A query loads all not-yet-exported rows into memory (cap: 1,000,000).
+- A query loads all not-yet-exported rows into memory (cap: 1,000,000). Past the cap it is refused before anything
+  is loaded, and `status` warns at 80%. Only complete UTC days are exported, so today's events stay in the cap
+  until midnight UTC.
 - SDK queues are in memory.
 - Consent is the sending application's job: do not send what you have no consent for.
 - Above about 1,000 events/s, send batches: one event per request misses the latency target (see below).
-- Dead letters can be replayed but not discarded: they hold events that were acknowledged.
+- Dead letters hold events that were acknowledged. `cairn dlq discard` drops them only with `--yes` (without it,
+  it lists what would go), logs each one without its payload, and can target one with `--seq`.
 - **Send events in batches where you can.** `scripts/slo.sh` runs the compose deployment on 4 CPUs at
   5,000 events/s (targets: p99 under 50 ms, queryable within 5 s, nothing lost):
 
@@ -223,9 +229,10 @@ Requirements: Go 1.25, Docker.
 
 ```bash
 make up-test     # lightweight test stack (Postgres + NATS on tmpfs)
-make check       # fmt, vet, dependency allowlist, unit + integration tests (-race), coverage
+make check       # fmt, vet, dependency allowlist, unit + integration tests (-race), coverage; CI runs it on every push and pull request
 make build       # bin/cairn
 scripts/smoke.sh # builds the image and exercises deploy/compose.yml
+git tag v0.1.0 && git push --tags   # publishes ghcr.io/<owner>/cairn:v0.1.0 (and :latest) with the version compiled in
 scripts/slo.sh   # load targets on 4 CPUs (about 4 minutes; TLS=1 for HTTPS)
 ```
 

@@ -19,6 +19,11 @@ All notable changes follow [Conventional Commits](https://www.conventionalcommit
 - `cairn dlq list|replay` for dead-lettered events.
 - Status shows backlog age and the oldest unexported event; alerts for a stuck worker or stale archive.
 
+- `cairn status` reports each Delta table's version, listed parts against manifests, and latest checkpoint, and warns when a table is behind or unexported events near the query limit.
+- `cairn dlq discard [--seq=n] --yes` drops dead letters deliberately; without `--yes` it only lists them.
+- The Delta log gets a Parquet checkpoint every 10 commits, so readers do not replay the whole log.
+- GitHub Actions: `make check` on every push and pull request; a `v*` tag publishes the image to ghcr.io.
+
 ### Fixed (from scenario evaluations)
 - A schema change whose typed view cannot follow is refused whole; views built on typed views survive new fields.
 - Clearer rejection and MCP messages; nullable fields keep their type in views.
@@ -34,6 +39,9 @@ All notable changes follow [Conventional Commits](https://www.conventionalcommit
 - `import` refuses U+0000, which would have broken a later restore, and truncates IP addresses.
 
 ### Changed
+- Attribute indexes no longer block writes: they are built per partition in the background (`indexes_building` in status).
+- A query over too many unexported events is refused before they are read, and the error says what to do.
+- The Delta sync keeps the log state in memory and reads only new commits.
 - The accepted events of a request are published as one JetStream message, shared by concurrent requests.
 - Caddy keeps more upstream connections; `cairn bench` sends at the requested rate and counts waiting time.
 - The dependency check covers every module of `go list -m all`; transitive ones are listed in `deps.transitive`.
